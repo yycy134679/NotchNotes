@@ -212,13 +212,13 @@ enum NotchGeometry {
         let desiredHeight: CGFloat
         switch sizePreference.preset {
         case .small:
-            desiredWidth = DrawerSizePreset.small.referenceSize?.width ?? 420
+            desiredWidth = DrawerSizePreset.small.referenceSize?.width ?? 540
             desiredHeight = DrawerSizePreset.small.referenceSize?.height ?? 340
         case .medium:
-            desiredWidth = min(max(notch.width + 220, 480), 540)
-            desiredHeight = max(notch.height + 374, 408)
+            desiredWidth = min(max(notch.width + 380, 640), 700)
+            desiredHeight = max(notch.height + 386, 420)
         case .large:
-            desiredWidth = DrawerSizePreset.large.referenceSize?.width ?? 620
+            desiredWidth = DrawerSizePreset.large.referenceSize?.width ?? 780
             desiredHeight = DrawerSizePreset.large.referenceSize?.height ?? 540
         case .custom:
             desiredWidth = DrawerSizeBounds.clampWidth(sizePreference.customSize.width)

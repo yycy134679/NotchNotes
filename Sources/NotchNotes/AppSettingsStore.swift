@@ -49,11 +49,11 @@ enum DrawerSizePreset: String, CaseIterable, Identifiable, Sendable {
     var referenceSize: NSSize? {
         switch self {
         case .small:
-            return NSSize(width: 420, height: 340)
+            return NSSize(width: 540, height: 340)
         case .medium:
-            return NSSize(width: 480, height: 408)
+            return NSSize(width: 640, height: 420)
         case .large:
-            return NSSize(width: 620, height: 540)
+            return NSSize(width: 780, height: 540)
         case .custom:
             return nil
         }
@@ -74,12 +74,12 @@ enum DrawerSizePreset: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum DrawerSizeBounds {
-    static let minWidth: CGFloat = 400
+    static let minWidth: CGFloat = 520
     static let maxWidth: CGFloat = 1200
     static let minHeight: CGFloat = 300
     static let maxHeight: CGFloat = 900
-    static let defaultCustomWidth: CGFloat = 480
-    static let defaultCustomHeight: CGFloat = 408
+    static let defaultCustomWidth: CGFloat = 640
+    static let defaultCustomHeight: CGFloat = 420
 
     static func clampWidth(_ value: CGFloat) -> CGFloat {
         guard value.isFinite else { return defaultCustomWidth }
@@ -89,6 +89,17 @@ enum DrawerSizeBounds {
     static func clampHeight(_ value: CGFloat) -> CGFloat {
         guard value.isFinite else { return defaultCustomHeight }
         return min(max(value.rounded(), minHeight), maxHeight)
+    }
+}
+
+enum SidebarWidthBounds {
+    static let minWidth: CGFloat = 124
+    static let maxWidth: CGFloat = 340
+    static let defaultWidth: CGFloat = 172
+
+    static func clamp(_ value: CGFloat) -> CGFloat {
+        guard value.isFinite else { return defaultWidth }
+        return min(max(value.rounded(), minWidth), maxWidth)
     }
 }
 
@@ -184,6 +195,21 @@ final class AppSettingsStore: ObservableObject {
             defaults.set(language.rawValue, forKey: Self.languageKey)
         }
     }
+    @Published var sidebarWidth: CGFloat {
+        didSet {
+            let clamped = SidebarWidthBounds.clamp(sidebarWidth)
+            if sidebarWidth != clamped {
+                sidebarWidth = clamped
+                return
+            }
+            defaults.set(Double(clamped), forKey: Self.sidebarWidthKey)
+        }
+    }
+    @Published var isSidebarHidden: Bool {
+        didSet {
+            defaults.set(isSidebarHidden, forKey: Self.isSidebarHiddenKey)
+        }
+    }
     @Published private(set) var isKeepingAwake = false
     @Published private(set) var isUsingExternalKeepAwake = false
     @Published private(set) var isChangingKeepAwake = false
@@ -198,6 +224,8 @@ final class AppSettingsStore: ObservableObject {
     private static let drawerSizePresetKey = "notchNotes.drawerSizePreset"
     private static let customDrawerWidthKey = "notchNotes.customDrawerWidth"
     private static let customDrawerHeightKey = "notchNotes.customDrawerHeight"
+    private static let sidebarWidthKey = "notchNotes.sidebarWidth"
+    private static let isSidebarHiddenKey = "notchNotes.isSidebarHidden"
     private static let languageKey = "notchNotes.language"
     private static let ownsSleepDisabledKey = "notchNotes.ownsSleepDisabled"
     private static let completedSleepGuardMigrationKey = "notchNotes.completedPrivilegedSleepGuardMigrationV1"
@@ -293,6 +321,10 @@ final class AppSettingsStore: ObservableObject {
         language = defaults.string(forKey: Self.languageKey)
             .flatMap(AppLanguage.init(rawValue:))
             ?? AppLanguage.defaultLanguage(forPreferredLanguages: preferredLanguages)
+        let storedSidebarWidth = (defaults.object(forKey: Self.sidebarWidthKey) as? NSNumber)
+            .map { CGFloat($0.doubleValue) } ?? SidebarWidthBounds.defaultWidth
+        sidebarWidth = SidebarWidthBounds.clamp(storedSidebarWidth)
+        isSidebarHidden = defaults.bool(forKey: Self.isSidebarHiddenKey)
 
         let needsOwnedStateRecovery = defaults.bool(forKey: Self.ownsSleepDisabledKey)
         needsLegacySleepRecovery = needsOwnedStateRecovery

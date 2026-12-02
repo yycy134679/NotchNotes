@@ -131,6 +131,26 @@ final class AppSettingsStoreTests: XCTestCase {
         )
     }
 
+    func testSidebarWidthAndVisibilityPersistAndClamp() {
+        let defaults = makeDefaults()
+        let store = AppSettingsStore(defaults: defaults, sleepDisabledState: { false })
+
+        XCTAssertEqual(store.sidebarWidth, SidebarWidthBounds.defaultWidth)
+        XCTAssertFalse(store.isSidebarHidden)
+
+        store.sidebarWidth = 240
+        store.isSidebarHidden = true
+
+        let restored = AppSettingsStore(defaults: defaults, sleepDisabledState: { false })
+        XCTAssertEqual(restored.sidebarWidth, 240)
+        XCTAssertTrue(restored.isSidebarHidden)
+
+        restored.sidebarWidth = 40
+        XCTAssertEqual(restored.sidebarWidth, SidebarWidthBounds.minWidth)
+        restored.sidebarWidth = 999
+        XCTAssertEqual(restored.sidebarWidth, SidebarWidthBounds.maxWidth)
+    }
+
     func testSleepRecoveryWaitsUntilApplicationIsVisible() async {
         let defaults = makeDefaults()
         defaults.set(true, forKey: "notchNotes.completedSleepGuardRecoveryV1")
