@@ -31,7 +31,16 @@ swift build \
   --arch x86_64 \
   --scratch-path "$BUILD_DIR"
 
-BINARY_PATH="$BUILD_DIR/apple/Products/Release/$APP_NAME"
+if [[ -d "$BUILD_DIR/apple/Products/Release" ]]; then
+  PRODUCTS_DIR="$BUILD_DIR/apple/Products/Release"
+elif [[ -d "$BUILD_DIR/out/Products/Release" ]]; then
+  PRODUCTS_DIR="$BUILD_DIR/out/Products/Release"
+else
+  echo "找不到构建产物目录：$BUILD_DIR" >&2
+  exit 1
+fi
+
+BINARY_PATH="$PRODUCTS_DIR/$APP_NAME"
 if [[ ! -x "$BINARY_PATH" ]]; then
   echo "找不到构建产物：$BINARY_PATH" >&2
   exit 1
@@ -43,7 +52,7 @@ if [[ "$ARCHS" != *"arm64"* || "$ARCHS" != *"x86_64"* ]]; then
   exit 1
 fi
 
-CLI_BINARY_PATH="$BUILD_DIR/apple/Products/Release/$CLI_NAME"
+CLI_BINARY_PATH="$PRODUCTS_DIR/$CLI_NAME"
 if [[ ! -x "$CLI_BINARY_PATH" ]]; then
   echo "找不到构建产物：$CLI_BINARY_PATH" >&2
   exit 1
@@ -60,7 +69,7 @@ rm -f "$ZIP_PATH" "$CHECKSUM_PATH"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$HELPER_DIR" "$DAEMON_DIR"
 cp "$BINARY_PATH" "$MACOS_DIR/$APP_NAME"
 cp "$CLI_BINARY_PATH" "$MACOS_DIR/$CLI_NAME"
-cp "$BUILD_DIR/apple/Products/Release/$HELPER_NAME" "$HELPER_DIR/$HELPER_NAME"
+cp "$PRODUCTS_DIR/$HELPER_NAME" "$HELPER_DIR/$HELPER_NAME"
 cp "$ROOT_DIR/Resources/io.github.oiloil.NotchNotes.SleepGuard.plist" "$DAEMON_DIR/"
 cp "$SOURCE_PLIST" "$CONTENTS_DIR/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$CONTENTS_DIR/Info.plist"
