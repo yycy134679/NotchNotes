@@ -46,23 +46,23 @@ final class NotchGeometryTests: XCTestCase {
         let smallLayout = NotchGeometry.layout(
             screenFrame: screenFrame,
             measuredNotchSize: notch,
-            sizePreference: DrawerSizePreference(preset: .small, customSize: NSSize(width: 480, height: 408))
+            sizePreference: DrawerSizePreference(preset: .small, customSize: NSSize(width: 640, height: 420))
         )
-        XCTAssertEqual(smallLayout.expandedSize, NSSize(width: 420, height: 340))
+        XCTAssertEqual(smallLayout.expandedSize, NSSize(width: 540, height: 340))
 
         let mediumLayout = NotchGeometry.layout(
             screenFrame: screenFrame,
             measuredNotchSize: notch,
-            sizePreference: DrawerSizePreference(preset: .medium, customSize: NSSize(width: 480, height: 408))
+            sizePreference: DrawerSizePreference(preset: .medium, customSize: NSSize(width: 640, height: 420))
         )
-        XCTAssertEqual(mediumLayout.expandedSize, NSSize(width: 480, height: 408))
+        XCTAssertEqual(mediumLayout.expandedSize, NSSize(width: 640, height: 420))
 
         let largeLayout = NotchGeometry.layout(
             screenFrame: screenFrame,
             measuredNotchSize: notch,
-            sizePreference: DrawerSizePreference(preset: .large, customSize: NSSize(width: 480, height: 408))
+            sizePreference: DrawerSizePreference(preset: .large, customSize: NSSize(width: 640, height: 420))
         )
-        XCTAssertEqual(largeLayout.expandedSize, NSSize(width: 620, height: 540))
+        XCTAssertEqual(largeLayout.expandedSize, NSSize(width: 780, height: 540))
 
         let customLayout = NotchGeometry.layout(
             screenFrame: screenFrame,
@@ -229,7 +229,51 @@ final class NotchGeometryTests: XCTestCase {
                     metrics.textEditorHeight,
                     NotebookContentLayoutMetrics.minimumTextEditorHeight
                 )
+                XCTAssertGreaterThanOrEqual(
+                    metrics.sidebarSize.width,
+                    NotebookContentLayoutMetrics.minimumSidebarWidth
+                )
+                XCTAssertGreaterThanOrEqual(
+                    metrics.noteEditorPanelSize.width,
+                    NotebookContentLayoutMetrics.minimumEditorPanelWidth
+                )
+                XCTAssertEqual(
+                    metrics.sidebarSize.width
+                        + NotebookContentLayoutMetrics.sidebarDividerWidth
+                        + metrics.noteEditorPanelSize.width,
+                    metrics.fileShelfWidth
+                )
             }
         }
+    }
+
+    func testSidebarResizeClampingAndHiddenLayout() {
+        let screenFrame = NSRect(x: 0, y: 0, width: 1512, height: 982)
+        let layout = NotchGeometry.layout(
+            screenFrame: screenFrame,
+            measuredNotchSize: NSSize(width: 210, height: 32),
+            sizePreference: DrawerSizePreference(preset: .medium, customSize: NSSize(width: 640, height: 420))
+        )
+
+        let wideMetrics = NotebookContentLayoutMetrics(
+            layout: layout,
+            isFileShelfVisible: false,
+            preferredSidebarWidth: 320,
+            isSidebarHidden: false
+        )
+        XCTAssertEqual(wideMetrics.sidebarSize.width, wideMetrics.maxSidebarWidth)
+        XCTAssertGreaterThanOrEqual(
+            wideMetrics.noteEditorPanelSize.width,
+            NotebookContentLayoutMetrics.minimumEditorPanelWidth
+        )
+
+        let hiddenMetrics = NotebookContentLayoutMetrics(
+            layout: layout,
+            isFileShelfVisible: false,
+            preferredSidebarWidth: 220,
+            isSidebarHidden: true
+        )
+        XCTAssertEqual(hiddenMetrics.sidebarSize.width, 0)
+        XCTAssertEqual(hiddenMetrics.noteEditorPanelSize.width, hiddenMetrics.fileShelfWidth)
     }
 }

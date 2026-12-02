@@ -4,10 +4,13 @@ import NotchNotesCore
 import SwiftUI
 
 struct NotebookContentLayoutMetrics: Equatable {
-    static let contentHorizontalPadding: CGFloat = 18
+    static let contentHorizontalPadding: CGFloat = 14
     static let contentBottomPadding: CGFloat = 12
-    static let toolbarHeight: CGFloat = 30
-    static let editorSpacing: CGFloat = 8
+    static let sidebarDividerWidth: CGFloat = 1
+    static let minimumSidebarWidth: CGFloat = SidebarWidthBounds.minWidth
+    static let maximumSidebarWidth: CGFloat = SidebarWidthBounds.maxWidth
+    static let sidebarWidthRatio: CGFloat = 0.27
+    static let minimumEditorPanelWidth: CGFloat = 340
     static let fileShelfHeight: CGFloat = 72
     static let shelfSpacing: CGFloat = 8
     static let markdownToolbarHeight: CGFloat = 38
@@ -15,33 +18,62 @@ struct NotebookContentLayoutMetrics: Equatable {
     static let minimumEditorPanelHeight: CGFloat = 96
     static let minimumTextEditorHeight: CGFloat = 57
 
-    let toolbarTopPadding: CGFloat
+    let contentTopPadding: CGFloat
+    let sidebarSize: CGSize
+    let maxSidebarWidth: CGFloat
     let noteEditorPanelSize: CGSize
+    let fileShelfWidth: CGFloat
     let textEditorHeight: CGFloat
     let totalRequiredHeight: CGFloat
 
-    init(layout: NotchLayout, isFileShelfVisible: Bool) {
-        let topPadding = layout.compactSize.height + 2
+    init(
+        layout: NotchLayout,
+        isFileShelfVisible: Bool,
+        preferredSidebarWidth: CGFloat? = nil,
+        isSidebarHidden: Bool = false
+    ) {
+        let topPadding = layout.compactSize.height + 6
         let shelfContribution = isFileShelfVisible ? (Self.fileShelfHeight + Self.shelfSpacing) : 0
         let availablePanelHeight = layout.expandedSize.height
             - topPadding
             - Self.contentBottomPadding
-            - Self.toolbarHeight
-            - Self.editorSpacing
             - shelfContribution
         let panelHeight = max(availablePanelHeight, Self.minimumEditorPanelHeight)
         let editorHeight = max(
             panelHeight - Self.markdownToolbarHeight - Self.markdownSeparatorHeight,
             Self.minimumTextEditorHeight
         )
-        let panelWidth = layout.expandedSize.width - Self.contentHorizontalPadding * 2
 
-        self.toolbarTopPadding = topPadding
-        self.noteEditorPanelSize = CGSize(width: panelWidth, height: panelHeight)
+        let totalContentWidth = max(layout.expandedSize.width - Self.contentHorizontalPadding * 2, 0)
+        let maxAllowedSidebarWidth = max(
+            Self.minimumSidebarWidth,
+            min(
+                Self.maximumSidebarWidth,
+                totalContentWidth - Self.sidebarDividerWidth - Self.minimumEditorPanelWidth
+            )
+        )
+        let sidebarWidth: CGFloat
+        let editorPanelWidth: CGFloat
+        if isSidebarHidden {
+            sidebarWidth = 0
+            editorPanelWidth = totalContentWidth
+        } else {
+            let baseSidebarWidth = preferredSidebarWidth
+                ?? min(
+                    max((totalContentWidth * Self.sidebarWidthRatio).rounded(), Self.minimumSidebarWidth),
+                    210
+                )
+            sidebarWidth = min(max(baseSidebarWidth.rounded(), Self.minimumSidebarWidth), maxAllowedSidebarWidth)
+            editorPanelWidth = max(totalContentWidth - sidebarWidth - Self.sidebarDividerWidth, 0)
+        }
+
+        self.contentTopPadding = topPadding
+        self.sidebarSize = CGSize(width: sidebarWidth, height: panelHeight)
+        self.maxSidebarWidth = maxAllowedSidebarWidth
+        self.noteEditorPanelSize = CGSize(width: editorPanelWidth, height: panelHeight)
+        self.fileShelfWidth = totalContentWidth
         self.textEditorHeight = editorHeight
         self.totalRequiredHeight = topPadding
-            + Self.toolbarHeight
-            + Self.editorSpacing
             + max(panelHeight, editorHeight + Self.markdownSeparatorHeight + Self.markdownToolbarHeight)
             + shelfContribution
             + Self.contentBottomPadding
@@ -64,6 +96,10 @@ struct NotebookView: View {
     @ObservedObject var editorInteractionState: EditorInteractionState
     @ObservedObject var slashSession: SlashCommandSession
     let layout: NotchLayout
+
+    private static let splitCoordinateSpace = "notebookSplitContainer"
+    @State private var dragStartSidebarWidth: CGFloat?
+    @State private var isHoveringResizeDivider = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -101,21 +137,32 @@ struct NotebookView: View {
     }
 
     private var expandedContent: some View {
-        ZStack(alignment: .topTrailing) {
-            VStack(spacing: editorSpacing) {
-                TabPagerControl(
-                    store: store,
-                    editorInteractionState: editorInteractionState,
-                    availableWidth: tabControlWidth,
-                    language: settingsStore.language
-                )
-                .frame(
-                    width: tabControlWidth,
-                    height: toolbarHeight,
-                    alignment: .center
-                )
+        VStack(spacing: shelfSpacing) {
+            ZStack(alignment: .leading) {
+                HStack(spacing: 0) {
+                    if !settingsStore.isSidebarHidden {
+                        NoteSidebarView(
+                            store: store,
+                            editorInteractionState: editorInteractionState,
+                            size: sidebarSize,
+                            language: settingsStore.language,
+                            onHideSidebar: {
+                                withAnimation(sidebarToggleAnimation) {
+                                    settingsStore.isSidebarHidden = true
+                                }
+                            }
+                        )
+                        .frame(width: sidebarSize.width, height: sidebarSize.height)
+                        .background(Color(red: 0.045, green: 0.045, blue: 0.055))
+                        .transition(.move(edge: .leading).combined(with: .opacity))
 
-                VStack(spacing: shelfSpacing) {
+                        Rectangle()
+                            .fill(.white.opacity(dividerLineOpacity))
+                            .frame(width: sidebarDividerWidth, height: noteEditorSize.height)
+                            .animation(.easeOut(duration: 0.12), value: isHoveringResizeDivider)
+                            .animation(.easeOut(duration: 0.10), value: isDraggingResizeDivider)
+                    }
+
                     MarkdownEditorPanel(
                         store: store,
                         settingsStore: settingsStore,
@@ -124,30 +171,79 @@ struct NotebookView: View {
                         editorInteractionState: editorInteractionState,
                         slashSession: slashSession,
                         size: noteEditorSize,
-                        drawerSize: layout.expandedSize
+                        drawerSize: layout.expandedSize,
+                        onShowSidebar: {
+                            withAnimation(sidebarToggleAnimation) {
+                                settingsStore.isSidebarHidden = false
+                            }
+                        }
                     )
                     .frame(width: noteEditorSize.width, height: noteEditorSize.height)
                     .background(Color(red: 0.06, green: 0.06, blue: 0.07))
-
-                    if isFileShelfVisible {
-                        FileShelfView(
-                            store: fileShelfStore,
-                            workspaceState: workspaceState,
-                            size: fileShelfSize,
-                            language: settingsStore.language
-                        )
-                        .frame(width: fileShelfSize.width, height: fileShelfSize.height)
-                        .transition(
-                            .move(edge: .bottom)
-                                .combined(with: .opacity)
-                                .combined(with: .scale(scale: 0.97, anchor: .bottom))
-                        )
-                    }
                 }
-                .animation(shelfAnimation, value: isFileShelfVisible)
+
+                if !settingsStore.isSidebarHidden {
+                    Color.clear
+                        .frame(width: 9, height: noteEditorSize.height)
+                        .contentShape(Rectangle())
+                        .offset(x: sidebarSize.width - 4)
+                        .onHover { hovering in
+                            isHoveringResizeDivider = hovering
+                        }
+                        .resizeLeftRightCursor(isActive: isHoveringResizeDivider || isDraggingResizeDivider)
+                        .gesture(
+                            DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.splitCoordinateSpace))
+                                .onChanged { value in
+                                    let baseWidth = dragStartSidebarWidth ?? sidebarSize.width
+                                    if dragStartSidebarWidth == nil {
+                                        dragStartSidebarWidth = baseWidth
+                                    }
+                                    let proposed = baseWidth + value.translation.width
+                                    let clamped = min(
+                                        max(proposed.rounded(), NotebookContentLayoutMetrics.minimumSidebarWidth),
+                                        contentMetrics.maxSidebarWidth
+                                    )
+                                    if settingsStore.sidebarWidth != clamped {
+                                        settingsStore.sidebarWidth = clamped
+                                    }
+                                }
+                                .onEnded { _ in
+                                    dragStartSidebarWidth = nil
+                                }
+                        )
+                        .onTapGesture(count: 2) {
+                            let target = min(SidebarWidthBounds.defaultWidth, contentMetrics.maxSidebarWidth)
+                            withAnimation(sidebarToggleAnimation) {
+                                settingsStore.sidebarWidth = target
+                            }
+                        }
+                        .help(settingsStore.strings.resizeSidebarHint)
+                }
+            }
+            .coordinateSpace(name: Self.splitCoordinateSpace)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(.white.opacity(0.06), lineWidth: 1)
+            }
+
+            if isFileShelfVisible {
+                FileShelfView(
+                    store: fileShelfStore,
+                    workspaceState: workspaceState,
+                    size: fileShelfSize,
+                    language: settingsStore.language
+                )
+                .frame(width: fileShelfSize.width, height: fileShelfSize.height)
+                .transition(
+                    .move(edge: .bottom)
+                        .combined(with: .opacity)
+                        .combined(with: .scale(scale: 0.97, anchor: .bottom))
+                )
             }
         }
-        .padding(.top, toolbarTopPadding)
+        .animation(shelfAnimation, value: isFileShelfVisible)
+        .padding(.top, contentTopPadding)
         .padding(.horizontal, contentHorizontalPadding)
         .padding(.bottom, contentBottomPadding)
         .onAppear {
@@ -196,7 +292,35 @@ struct NotebookView: View {
     }
 
     private var contentMetrics: NotebookContentLayoutMetrics {
-        NotebookContentLayoutMetrics(layout: layout, isFileShelfVisible: isFileShelfVisible)
+        NotebookContentLayoutMetrics(
+            layout: layout,
+            isFileShelfVisible: isFileShelfVisible,
+            preferredSidebarWidth: settingsStore.sidebarWidth,
+            isSidebarHidden: settingsStore.isSidebarHidden
+        )
+    }
+
+    private var isDraggingResizeDivider: Bool {
+        dragStartSidebarWidth != nil
+    }
+
+    private var dividerLineOpacity: CGFloat {
+        if isDraggingResizeDivider {
+            return 0.42
+        }
+        return isHoveringResizeDivider ? 0.24 : 0.06
+    }
+
+    private var sidebarToggleAnimation: Animation {
+        .spring(response: 0.24, dampingFraction: 0.88)
+    }
+
+    private var sidebarSize: CGSize {
+        contentMetrics.sidebarSize
+    }
+
+    private var sidebarDividerWidth: CGFloat {
+        NotebookContentLayoutMetrics.sidebarDividerWidth
     }
 
     private var noteEditorSize: CGSize {
@@ -205,13 +329,13 @@ struct NotebookView: View {
 
     private var fileShelfSize: CGSize {
         CGSize(
-            width: layout.expandedSize.width - contentHorizontalPadding * 2,
+            width: contentMetrics.fileShelfWidth,
             height: fileShelfHeight
         )
     }
 
-    private var toolbarTopPadding: CGFloat {
-        contentMetrics.toolbarTopPadding
+    private var contentTopPadding: CGFloat {
+        contentMetrics.contentTopPadding
     }
 
     private var contentHorizontalPadding: CGFloat {
@@ -220,18 +344,6 @@ struct NotebookView: View {
 
     private var contentBottomPadding: CGFloat {
         NotebookContentLayoutMetrics.contentBottomPadding
-    }
-
-    private var tabControlWidth: CGFloat {
-        max(layout.expandedSize.width - contentHorizontalPadding * 2, 220)
-    }
-
-    private var toolbarHeight: CGFloat {
-        NotebookContentLayoutMetrics.toolbarHeight
-    }
-
-    private var editorSpacing: CGFloat {
-        NotebookContentLayoutMetrics.editorSpacing
     }
 
     private var fileShelfHeight: CGFloat {
@@ -718,6 +830,7 @@ struct MarkdownEditorPanel: View {
     @ObservedObject var slashSession: SlashCommandSession
     let size: CGSize
     let drawerSize: NSSize
+    var onShowSidebar: (() -> Void)? = nil
 
     private let toolbarHeight: CGFloat = NotebookContentLayoutMetrics.markdownToolbarHeight
     private let separatorHeight: CGFloat = NotebookContentLayoutMetrics.markdownSeparatorHeight
@@ -743,7 +856,8 @@ struct MarkdownEditorPanel: View {
                 settingsStore: settingsStore,
                 workspaceState: workspaceState,
                 editorInteractionState: editorInteractionState,
-                drawerSize: drawerSize
+                drawerSize: drawerSize,
+                onShowSidebar: onShowSidebar
             )
                 .frame(width: size.width, height: toolbarHeight)
                 .background(Color(red: 0.055, green: 0.055, blue: 0.065))
@@ -764,9 +878,26 @@ struct MarkdownShortcutToolbar: View {
     @ObservedObject var workspaceState: NotebookWorkspaceState
     let editorInteractionState: EditorInteractionState
     let drawerSize: NSSize
+    var onShowSidebar: (() -> Void)? = nil
 
     var body: some View {
-        HStack(alignment: .center, spacing: 4) {
+        HStack(alignment: .center, spacing: 3) {
+            if settingsStore.isSidebarHidden, let onShowSidebar {
+                Button(action: onShowSidebar) {
+                    Image(systemName: "sidebar.left")
+                        .frame(width: 26, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(MarkdownToolbarButtonStyle())
+                .help(settingsStore.strings.showSidebar)
+                .accessibilityLabel(settingsStore.strings.showSidebar)
+
+                Rectangle()
+                    .fill(.white.opacity(0.08))
+                    .frame(width: 1, height: 14)
+                    .padding(.horizontal, 2)
+            }
+
             ForEach(MarkdownCommand.allCases) { command in
                 Button {
                     editorInteractionState.applyMarkdownCommand(command)
@@ -825,25 +956,70 @@ struct MarkdownCommandLabel: View {
     }
 }
 
-struct TabPagerControl: View {
+struct NoteSidebarView: View {
     @ObservedObject var store: NoteStore
     let editorInteractionState: EditorInteractionState
-    let availableWidth: CGFloat
+    let size: CGSize
     var language: AppLanguage = .english
+    var onHideSidebar: (() -> Void)? = nil
+
+    private let headerHeight: CGFloat = 34
 
     private var strings: AppStrings {
         AppStrings(language: language)
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                if let onHideSidebar {
+                    Button(action: onHideSidebar) {
+                        Image(systemName: "sidebar.left")
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(TabIconButtonStyle())
+                    .fixedSize()
+                    .help(strings.hideSidebar)
+                    .accessibilityLabel(strings.hideSidebar)
+                }
+
+                Text(strings.noteCountSummary(store.tabs.count))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.46))
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    rememberCurrentSelection()
+                    withAnimation(tabSwitchAnimation) {
+                        store.addTab()
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(TabIconButtonStyle())
+                .fixedSize()
+                .help(strings.newNote)
+                .accessibilityLabel(strings.newNote)
+            }
+            .padding(.horizontal, 6)
+            .frame(width: size.width, height: headerHeight)
+
+            Rectangle()
+                .fill(.white.opacity(0.05))
+                .frame(width: size.width, height: 1)
+
             ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 3) {
                         ForEach(store.tabs) { tab in
                             let isSelected = tab.id == store.activeTabID
                             let title = store.title(for: tab.id, language: language)
-                            NoteTabCapsuleView(
+                            NoteSidebarRowView(
                                 title: title,
                                 language: language,
                                 isSelected: isSelected,
@@ -871,9 +1047,10 @@ struct TabPagerControl: View {
                             .id(tab.id)
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 6)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(width: size.width, height: max(size.height - headerHeight - 1, 0), alignment: .top)
                 .onAppear {
                     proxy.scrollTo(store.activeTabID)
                 }
@@ -884,23 +1061,8 @@ struct TabPagerControl: View {
                     scrollToTab(store.activeTabID, using: proxy)
                 }
             }
-
-            Button {
-                rememberCurrentSelection()
-                withAnimation(tabSwitchAnimation) {
-                    store.addTab()
-                }
-            } label: {
-                Image(systemName: "plus")
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(TabIconButtonStyle())
-            .fixedSize()
-            .help(strings.newNote)
-            .accessibilityLabel(strings.newNote)
         }
-        .frame(width: availableWidth, height: 30)
+        .frame(width: size.width, height: size.height, alignment: .top)
         .contentShape(Rectangle())
     }
 
@@ -925,7 +1087,7 @@ struct TabPagerControl: View {
     }
 }
 
-private struct NoteTabCapsuleView: View {
+private struct NoteSidebarRowView: View {
     let title: String
     let language: AppLanguage
     let isSelected: Bool
@@ -947,16 +1109,21 @@ private struct NoteTabCapsuleView: View {
     }
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
+            Capsule(style: .continuous)
+                .fill(.white.opacity(isSelected ? 0.78 : 0))
+                .frame(width: 2.5, height: 14)
+                .padding(.leading, 4)
+
             Button(action: onSelect) {
                 Text(title)
-                    .font(.system(size: 11.5, weight: isSelected ? .medium : .regular))
+                    .font(.system(size: 12, weight: isSelected ? .medium : .regular))
                     .foregroundStyle(.white.opacity(titleOpacity))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .padding(.leading, 10)
-                    .padding(.trailing, showsCloseButton ? 2 : 10)
-                    .frame(height: 26)
+                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                    .padding(.leading, 2)
+                    .padding(.trailing, showsCloseButton ? 0 : 8)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -970,31 +1137,31 @@ private struct NoteTabCapsuleView: View {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(.white.opacity(isHoveringClose ? 0.92 : (isSelected ? 0.66 : 0.54)))
-                        .frame(width: 15, height: 15)
+                        .foregroundStyle(.white.opacity(isHoveringClose ? 0.92 : (isSelected ? 0.66 : 0.50)))
+                        .frame(width: 16, height: 16)
                         .background(
                             Circle()
                                 .fill(.white.opacity(isHoveringClose ? 0.14 : 0))
                         )
-                        .frame(width: 18, height: 26)
+                        .frame(width: 22, height: 30)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .fixedSize(horizontal: true, vertical: false)
-                .padding(.trailing, 4)
+                .padding(.trailing, 3)
                 .onHover { isHoveringClose = $0 }
                 .help(strings.deleteNote)
                 .accessibilityLabel(strings.deleteNoteAccessibility(title))
             }
         }
-        .frame(maxWidth: 132)
-        .frame(height: 26)
+        .frame(maxWidth: .infinity)
+        .frame(height: 30)
         .background(
-            Capsule(style: .continuous)
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(.white.opacity(backgroundOpacity))
         )
         .overlay {
-            Capsule(style: .continuous)
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .stroke(.white.opacity(borderOpacity), lineWidth: 1)
         }
         .animation(.easeOut(duration: 0.12), value: isHovering)
@@ -1027,23 +1194,23 @@ private struct NoteTabCapsuleView: View {
 
     private var titleOpacity: CGFloat {
         if isSelected {
-            return 0.95
+            return 0.96
         }
-        return isHovering ? 0.80 : 0.56
+        return isHovering ? 0.84 : 0.62
     }
 
     private var backgroundOpacity: CGFloat {
         if isSelected {
-            return isHovering ? 0.155 : 0.135
+            return isHovering ? 0.13 : 0.105
         }
-        return isHovering ? 0.068 : 0.028
+        return isHovering ? 0.055 : 0
     }
 
     private var borderOpacity: CGFloat {
         if isSelected {
-            return 0.18
+            return 0.12
         }
-        return isHovering ? 0.08 : 0.035
+        return isHovering ? 0.05 : 0
     }
 }
 
@@ -1381,6 +1548,35 @@ private struct RoundedHoverButtonBody: View {
 private extension View {
     func pointingHandCursor(isEnabled: Bool = true) -> some View {
         modifier(PointingHandCursorModifier(isEnabled: isEnabled))
+    }
+
+    func resizeLeftRightCursor(isActive: Bool) -> some View {
+        modifier(ResizeLeftRightCursorModifier(isActive: isActive))
+    }
+}
+
+private struct ResizeLeftRightCursorModifier: ViewModifier {
+    let isActive: Bool
+    @State private var isCursorPushed = false
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isActive) { _, active in
+                updateCursor(active: active)
+            }
+            .onDisappear {
+                updateCursor(active: false)
+            }
+    }
+
+    private func updateCursor(active: Bool) {
+        if active, !isCursorPushed {
+            NSCursor.resizeLeftRight.push()
+            isCursorPushed = true
+        } else if !active, isCursorPushed {
+            NSCursor.pop()
+            isCursorPushed = false
+        }
     }
 }
 

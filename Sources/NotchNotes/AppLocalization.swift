@@ -455,6 +455,25 @@ struct AppStrings: Sendable {
         isChinese ? "新建笔记" : "New note"
     }
 
+    func noteCountSummary(_ count: Int) -> String {
+        if isChinese {
+            return "\(count) 条待办"
+        }
+        return count == 1 ? "1 item" : "\(count) items"
+    }
+
+    var hideSidebar: String {
+        isChinese ? "隐藏列表" : "Hide list"
+    }
+
+    var showSidebar: String {
+        isChinese ? "展开列表" : "Show list"
+    }
+
+    var resizeSidebarHint: String {
+        isChinese ? "拖拽调整列表宽度，双击恢复默认" : "Drag to resize list, double-click to reset"
+    }
+
     var deleteNote: String {
         isChinese ? "删除笔记" : "Delete note"
     }
