@@ -23,15 +23,69 @@ public struct NoteTab: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+public struct TrashedNoteTab: Identifiable, Codable, Equatable, Sendable {
+    public var id: UUID { tab.id }
+    public var tab: NoteTab
+    public var deletedAt: Date
+    public var originalIndex: Int
+
+    public init(tab: NoteTab, deletedAt: Date = Date(), originalIndex: Int = 0) {
+        self.tab = tab
+        self.deletedAt = deletedAt
+        self.originalIndex = originalIndex
+    }
+}
+
+public struct LoadedNotesState: Equatable, Sendable {
+    public var tabs: [NoteTab]
+    public var activeTabID: UUID
+    public var trashedTabs: [TrashedNoteTab]
+    public var didPruneExpiredTrash: Bool
+
+    public init(
+        tabs: [NoteTab],
+        activeTabID: UUID,
+        trashedTabs: [TrashedNoteTab],
+        didPruneExpiredTrash: Bool
+    ) {
+        self.tabs = tabs
+        self.activeTabID = activeTabID
+        self.trashedTabs = trashedTabs
+        self.didPruneExpiredTrash = didPruneExpiredTrash
+    }
+}
+
 public struct PersistedNotes: Codable, Equatable, Sendable {
     public var tabs: [NoteTab]
     public var activeTabID: UUID
+    public var trashedTabs: [TrashedNoteTab]
     public var savedAt: Date
 
-    public init(tabs: [NoteTab], activeTabID: UUID, savedAt: Date) {
+    private enum CodingKeys: String, CodingKey {
+        case tabs
+        case activeTabID
+        case trashedTabs
+        case savedAt
+    }
+
+    public init(
+        tabs: [NoteTab],
+        activeTabID: UUID,
+        trashedTabs: [TrashedNoteTab],
+        savedAt: Date
+    ) {
         self.tabs = tabs
         self.activeTabID = activeTabID
+        self.trashedTabs = trashedTabs
         self.savedAt = savedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tabs = try container.decode([NoteTab].self, forKey: .tabs)
+        activeTabID = try container.decode(UUID.self, forKey: .activeTabID)
+        trashedTabs = try container.decodeIfPresent([TrashedNoteTab].self, forKey: .trashedTabs) ?? []
+        savedAt = try container.decode(Date.self, forKey: .savedAt)
     }
 }
 
@@ -243,6 +297,29 @@ public enum NoteStorage {
     public static let fileShelfKey = "notchNotes.fileShelf.v1"
     public static let customDataDirectoryKey = "notchNotes.customDataDirectory"
     public static let maximumShelfItemCount = 100
+    public static let trashRetentionInterval: TimeInterval = 7 * 24 * 60 * 60
+
+    public static func shouldMoveToTrash(_ tab: NoteTab) -> Bool {
+        !tab.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public static func pruningExpiredTrash(
+        _ items: [TrashedNoteTab],
+        now: Date = Date()
+    ) -> [TrashedNoteTab] {
+        items.filter { item in
+            now.timeIntervalSince(item.deletedAt) < trashRetentionInterval
+        }
+    }
+
+    public static func remainingTrashDays(
+        for item: TrashedNoteTab,
+        now: Date = Date()
+    ) -> Int {
+        let remaining = trashRetentionInterval - now.timeIntervalSince(item.deletedAt)
+        guard remaining >= 24 * 60 * 60 else { return 0 }
+        return min(Int(ceil(remaining / (24 * 60 * 60))), 7)
+    }
 
     public static let dataDirEnvKey = "NOTCHNOTES_DATA_DIR"
     public static let defaultsSuiteEnvKey = "NOTCHNOTES_DEFAULTS_SUITE"
@@ -396,6 +473,15 @@ public enum NoteStorage {
         defaults: UserDefaults,
         archiveURL: URL?
     ) -> (tabs: [NoteTab], activeTabID: UUID) {
+        let state = loadInitialNotesState(defaults: defaults, archiveURL: archiveURL)
+        return (state.tabs, state.activeTabID)
+    }
+
+    public static func loadInitialNotesState(
+        defaults: UserDefaults,
+        archiveURL: URL?,
+        now: Date = Date()
+    ) -> LoadedNotesState {
         let snapshot = loadLatestSnapshot(defaults: defaults, archiveURL: archiveURL)
         let storedTabs = snapshot?.tabs ?? []
         let initialTabs: [NoteTab]
@@ -414,7 +500,16 @@ public enum NoteStorage {
             initialTabs.contains(where: { $0.id == activeID }) ? activeID : nil
         } ?? initialTabs[0].id
 
-        return (initialTabs, activeTabID)
+        let storedTrash = snapshot?.trashedTabs ?? []
+        let prunedTrash = pruningExpiredTrash(storedTrash, now: now)
+        let didPruneExpiredTrash = prunedTrash.count != storedTrash.count
+
+        return LoadedNotesState(
+            tabs: initialTabs,
+            activeTabID: activeTabID,
+            trashedTabs: prunedTrash,
+            didPruneExpiredTrash: didPruneExpiredTrash
+        )
     }
 
     public static func loadLatestSnapshot(
@@ -445,7 +540,7 @@ public enum NoteStorage {
                 tabs.contains(where: { $0.id == candidate }) ? candidate : nil
             } ?? tabs[0].id
             let savedAt = defaults.object(forKey: lastSavedAtKey) as? Date ?? .distantPast
-            return PersistedNotes(tabs: tabs, activeTabID: activeID, savedAt: savedAt)
+            return PersistedNotes(tabs: tabs, activeTabID: activeID, trashedTabs: [], savedAt: savedAt)
         }()
 
         switch (defaultsSnapshot, archiveSnapshot) {

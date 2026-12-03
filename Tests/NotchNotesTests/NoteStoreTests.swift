@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import MarkdownEngine
+import NotchNotesCore
 import XCTest
 @testable import NotchNotes
 
@@ -71,6 +72,7 @@ final class NoteStoreTests: XCTestCase {
             archiveURL: environment.archiveURL
         )
         let firstID = store.activeTabID
+        store.updateText("Inactive note")
         store.addTab()
         let activeID = store.activeTabID
 
@@ -259,7 +261,12 @@ final class NoteStoreTests: XCTestCase {
         // Seed existingDir with an older savedAt timestamp than the current store.
         let existingTab = NoteTab(text: "# Synced From Another Mac\nImportant")
         let olderDate = Date().addingTimeInterval(-3600)
-        let existingSnapshot = PersistedNotes(tabs: [existingTab], activeTabID: existingTab.id, savedAt: olderDate)
+        let existingSnapshot = PersistedNotes(
+            tabs: [existingTab],
+            activeTabID: existingTab.id,
+            trashedTabs: [],
+            savedAt: olderDate
+        )
         let existingData = try JSONEncoder().encode(existingSnapshot)
         let existingArchiveURL = existingDir.appendingPathComponent("notes.json")
         try existingData.write(to: existingArchiveURL, options: .atomic)
@@ -418,6 +425,155 @@ final class NoteStoreTests: XCTestCase {
                 atPath: customB.appendingPathComponent("Images/manifest.json").path
             )
         )
+    }
+
+    func testTrashPersistsAcrossRestartAndSkipsBlankNotes() throws {
+        let environment = try makeEnvironment()
+        defer { environment.cleanUp() }
+
+        let store = NoteStore(
+            defaults: environment.defaults,
+            archiveURL: environment.archiveURL
+        )
+        store.updateText("# Todo A\nDetails A")
+        let idA = store.activeTabID
+        let tabB = store.addTab(text: "# Todo B\nDetails B", select: true)
+        let blankTab = store.addTab(text: "   \n  ", select: true)
+        let keepTab = store.addTab(text: "# Active Todo", select: true)
+
+        store.removeTab(blankTab.id)
+        XCTAssertTrue(store.trashedTabs.isEmpty)
+
+        store.removeTab(idA)
+        store.removeTab(tabB.id)
+        store.flush()
+
+        let restarted = NoteStore(
+            defaults: environment.defaults,
+            archiveURL: environment.archiveURL
+        )
+        XCTAssertEqual(restarted.tabs.map(\.id), [keepTab.id])
+        XCTAssertEqual(restarted.trashedTabs.map(\.id), [tabB.id, idA])
+
+        restarted.restoreTrashedTab(idA)
+        XCTAssertEqual(restarted.activeTabID, idA)
+        XCTAssertEqual(restarted.text, "# Todo A\nDetails A")
+        XCTAssertEqual(restarted.trashedTabs.map(\.id), [tabB.id])
+    }
+
+    func testTrashExpiresAfterSevenDaysAndPrunesOnReload() throws {
+        let environment = try makeEnvironment()
+        defer { environment.cleanUp() }
+
+        let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+        var currentNow = baseDate
+
+        let store = NoteStore(
+            defaults: environment.defaults,
+            archiveURL: environment.archiveURL,
+            now: { currentNow }
+        )
+        store.updateText("Keep active")
+        let day0Tab = store.addTab(text: "Deleted on day 0", select: true)
+        let day3Tab = store.addTab(text: "Deleted on day 3", select: true)
+
+        store.removeTab(day0Tab.id)
+        currentNow = baseDate.addingTimeInterval(3 * 24 * 60 * 60)
+        store.removeTab(day3Tab.id)
+        store.flush()
+
+        // At 6 days 23 hours after day 0, both items are still retained.
+        currentNow = baseDate.addingTimeInterval(7 * 24 * 60 * 60 - 3600)
+        let beforeExpiry = NoteStore(
+            defaults: environment.defaults,
+            archiveURL: environment.archiveURL,
+            now: { currentNow }
+        )
+        XCTAssertEqual(beforeExpiry.trashedTabs.map(\.id), [day3Tab.id, day0Tab.id])
+
+        // At 7 days + 1 second after day 0, day0Tab expires while day3Tab stays and disk is updated.
+        currentNow = baseDate.addingTimeInterval(7 * 24 * 60 * 60 + 1)
+        let afterExpiry = NoteStore(
+            defaults: environment.defaults,
+            archiveURL: environment.archiveURL,
+            now: { currentNow }
+        )
+        afterExpiry.flush()
+        XCTAssertEqual(afterExpiry.trashedTabs.map(\.id), [day3Tab.id])
+
+        let persisted = try NoteStorage.readArchiveSnapshot(at: environment.archiveURL)
+        XCTAssertEqual(persisted.trashedTabs.map(\.id), [day3Tab.id])
+    }
+
+    func testTrashPermanentDeleteEmptyAndLegacyArchiveCompatibility() throws {
+        let environment = try makeEnvironment()
+        defer { environment.cleanUp() }
+
+        try FileManager.default.createDirectory(at: environment.directory, withIntermediateDirectories: true)
+        let legacyTabID = UUID()
+        let legacyJSON = """
+        {
+          "tabs": [
+            { "id": "\(legacyTabID.uuidString)", "text": "Legacy note", "createdAt": 100000 }
+          ],
+          "activeTabID": "\(legacyTabID.uuidString)",
+          "savedAt": 100000
+        }
+        """
+        try Data(legacyJSON.utf8).write(to: environment.archiveURL)
+
+        let store = NoteStore(
+            defaults: environment.defaults,
+            archiveURL: environment.archiveURL
+        )
+        XCTAssertEqual(store.tabs.count, 1)
+        XCTAssertEqual(store.text, "Legacy note")
+        XCTAssertTrue(store.trashedTabs.isEmpty)
+
+        let t1 = store.addTab(text: "Trash 1", select: true)
+        let t2 = store.addTab(text: "Trash 2", select: true)
+        store.removeTab(t1.id)
+        store.removeTab(t2.id)
+        XCTAssertEqual(store.trashedTabs.count, 2)
+
+        store.permanentlyDeleteTrashedTab(t1.id)
+        XCTAssertEqual(store.trashedTabs.map(\.id), [t2.id])
+
+        store.emptyTrash()
+        XCTAssertTrue(store.trashedTabs.isEmpty)
+    }
+
+    func testOfflineCLIDeleteMovesToTrashAndMutationsPreserveTrash() throws {
+        let environment = try makeEnvironment()
+        defer { environment.cleanUp() }
+
+        let store = NoteStore(
+            defaults: environment.defaults,
+            archiveURL: environment.archiveURL
+        )
+        store.updateText("Active")
+        let cliDeleteTab = store.addTab(text: "CLI Deleted Note", select: true)
+        store.flush()
+
+        let cliEnv: [String: String] = [
+            NoteStorage.dataDirEnvKey: environment.directory.path,
+            NoteStorage.defaultsSuiteEnvKey: environment.suiteName,
+            NotchNotesCLIRunner.noAutoLaunchEnvKey: "1",
+            "NOTCHNOTES_SOCKET_PATH": environment.directory.appendingPathComponent("missing.sock").path
+        ]
+
+        let deleteResult = NotchNotesCLIRunner.run(arguments: ["delete", cliDeleteTab.id.uuidString], environment: cliEnv)
+        XCTAssertEqual(deleteResult.exitCode, 0)
+
+        let addResult = NotchNotesCLIRunner.run(arguments: ["add", "--text", "Added via CLI"], environment: cliEnv)
+        XCTAssertEqual(addResult.exitCode, 0)
+
+        let reloaded = NoteStore(
+            defaults: environment.defaults,
+            archiveURL: environment.archiveURL
+        )
+        XCTAssertEqual(reloaded.trashedTabs.map(\.id), [cliDeleteTab.id])
+        XCTAssertTrue(reloaded.tabs.contains(where: { $0.text == "Added via CLI" }))
     }
 
     private func makeEnvironment() throws -> TestEnvironment {

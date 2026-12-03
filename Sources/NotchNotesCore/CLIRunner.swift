@@ -609,7 +609,10 @@ public enum NotchNotesCLIRunner {
                 return try executeOfflineShelf(request: request, defaults: defaults)
             }
 
-            var (tabs, activeTabID) = NoteStorage.loadInitialState(defaults: defaults, archiveURL: archiveURL)
+            let loadedState = NoteStorage.loadInitialNotesState(defaults: defaults, archiveURL: archiveURL)
+            var tabs = loadedState.tabs
+            var activeTabID = loadedState.activeTabID
+            var trashedTabs = loadedState.trashedTabs
 
             switch request.action {
             case .list:
@@ -631,7 +634,13 @@ public enum NotchNotesCLIRunner {
                 if request.select == true {
                     activeTabID = newTab.id
                 }
-                try saveOfflineNotes(tabs: tabs, activeTabID: activeTabID, defaults: defaults, archiveURL: archiveURL)
+                try saveOfflineNotes(
+                    tabs: tabs,
+                    activeTabID: activeTabID,
+                    trashedTabs: trashedTabs,
+                    defaults: defaults,
+                    archiveURL: archiveURL
+                )
                 let newIndex = tabs.count - 1
                 return IPCResponse(
                     ok: true,
@@ -652,7 +661,13 @@ public enum NotchNotesCLIRunner {
                 )
                 tabs[idx].selectionLocation = clamped.0
                 tabs[idx].selectionLength = clamped.1
-                try saveOfflineNotes(tabs: tabs, activeTabID: activeTabID, defaults: defaults, archiveURL: archiveURL)
+                try saveOfflineNotes(
+                    tabs: tabs,
+                    activeTabID: activeTabID,
+                    trashedTabs: trashedTabs,
+                    defaults: defaults,
+                    archiveURL: archiveURL
+                )
                 return IPCResponse(
                     ok: true,
                     note: IPCPayloadBuilder.detail(for: tabs[idx], index: idx, activeTabID: activeTabID)
@@ -669,7 +684,13 @@ public enum NotchNotesCLIRunner {
                 )
                 tabs[idx].selectionLocation = clamped.0
                 tabs[idx].selectionLength = clamped.1
-                try saveOfflineNotes(tabs: tabs, activeTabID: activeTabID, defaults: defaults, archiveURL: archiveURL)
+                try saveOfflineNotes(
+                    tabs: tabs,
+                    activeTabID: activeTabID,
+                    trashedTabs: trashedTabs,
+                    defaults: defaults,
+                    archiveURL: archiveURL
+                )
                 return IPCResponse(
                     ok: true,
                     note: IPCPayloadBuilder.detail(for: tabs[idx], index: idx, activeTabID: activeTabID)
@@ -682,11 +703,26 @@ public enum NotchNotesCLIRunner {
                 }
                 let removedTitle = NoteTitleExtractor.title(for: tabs[idx].text, index: idx)
                 let removed = tabs.remove(at: idx)
+                if NoteStorage.shouldMoveToTrash(removed) {
+                    let now = Date()
+                    trashedTabs = NoteStorage.pruningExpiredTrash(trashedTabs, now: now)
+                    trashedTabs.removeAll { $0.id == removed.id }
+                    trashedTabs.insert(
+                        TrashedNoteTab(tab: removed, deletedAt: now, originalIndex: idx),
+                        at: 0
+                    )
+                }
                 if removed.id == activeTabID {
                     let nextIdx = min(idx, tabs.count - 1)
                     activeTabID = tabs[nextIdx].id
                 }
-                try saveOfflineNotes(tabs: tabs, activeTabID: activeTabID, defaults: defaults, archiveURL: archiveURL)
+                try saveOfflineNotes(
+                    tabs: tabs,
+                    activeTabID: activeTabID,
+                    trashedTabs: trashedTabs,
+                    defaults: defaults,
+                    archiveURL: archiveURL
+                )
                 return IPCResponse(
                     ok: true,
                     deleted: DeleteNotePayload(
@@ -710,10 +746,18 @@ public enum NotchNotesCLIRunner {
     private static func saveOfflineNotes(
         tabs: [NoteTab],
         activeTabID: UUID,
+        trashedTabs: [TrashedNoteTab],
         defaults: UserDefaults,
         archiveURL: URL
     ) throws {
-        let snapshot = PersistedNotes(tabs: tabs, activeTabID: activeTabID, savedAt: Date())
+        let now = Date()
+        let activeTrash = NoteStorage.pruningExpiredTrash(trashedTabs, now: now)
+        let snapshot = PersistedNotes(
+            tabs: tabs,
+            activeTabID: activeTabID,
+            trashedTabs: activeTrash,
+            savedAt: now
+        )
         let archiveData = try JSONEncoder().encode(snapshot)
         try archiveData.write(to: archiveURL, options: .atomic)
         NoteStorage.writeDefaultsSnapshot(

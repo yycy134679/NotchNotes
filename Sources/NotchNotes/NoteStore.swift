@@ -6,6 +6,7 @@ import Foundation
 final class NoteStore: ObservableObject {
     @Published private(set) var tabs: [NoteTab]
     @Published private(set) var activeTabID: UUID
+    @Published private(set) var trashedTabs: [TrashedNoteTab]
     @Published private(set) var storageDirectoryURL: URL?
     @Published private(set) var isUsingCustomStorageDirectory: Bool
 
@@ -13,33 +14,37 @@ final class NoteStore: ObservableObject {
 
     private static let saveDelay: TimeInterval = 0.18
 
-    private struct DeletedNote {
-        let tab: NoteTab
-        let index: Int
-    }
-
     private let defaults: UserDefaults
+    private let now: () -> Date
     private(set) var archiveURL: URL?
     private let persistenceQueue = DispatchQueue(label: "io.github.oiloil.NotchNotes.persistence")
     private var pendingSave: DispatchWorkItem?
     private var isDirty = false
-    private var recentlyDeletedNote: DeletedNote?
 
     init(
         defaults: UserDefaults = NoteStore.defaultUserDefaults(),
-        archiveURL: URL? = nil
+        archiveURL: URL? = nil,
+        now: @escaping () -> Date = Date.init
     ) {
         let resolvedArchiveURL = archiveURL ?? NoteStorage.activeArchiveURL(defaults: defaults)
         self.defaults = defaults
+        self.now = now
         self.archiveURL = resolvedArchiveURL
         self.storageDirectoryURL = resolvedArchiveURL?.deletingLastPathComponent().standardizedFileURL
         self.isUsingCustomStorageDirectory = NoteStorage.customDataDirectoryURL(in: defaults) != nil
 
-        let initialState = Self.loadStateSynchronized(defaults: defaults, archiveURL: resolvedArchiveURL)
+        let initialState = Self.loadStateSynchronized(
+            defaults: defaults,
+            archiveURL: resolvedArchiveURL,
+            now: now()
+        )
         tabs = initialState.tabs
         activeTabID = initialState.activeTabID
+        trashedTabs = initialState.trashedTabs
 
-        if resolvedArchiveURL == nil || !FileManager.default.fileExists(atPath: resolvedArchiveURL!.path) {
+        if initialState.didPruneExpiredTrash
+            || resolvedArchiveURL == nil
+            || !FileManager.default.fileExists(atPath: resolvedArchiveURL!.path) {
             persistNow()
         }
     }
@@ -113,7 +118,16 @@ final class NoteStore: ObservableObject {
         }
 
         let wasActive = id == activeTabID
-        recentlyDeletedNote = DeletedNote(tab: tabs.remove(at: removedIndex), index: removedIndex)
+        let removedTab = tabs.remove(at: removedIndex)
+        let currentDate = now()
+        trashedTabs = NoteStorage.pruningExpiredTrash(trashedTabs, now: currentDate)
+        if NoteStorage.shouldMoveToTrash(removedTab) {
+            trashedTabs.removeAll { $0.id == removedTab.id }
+            trashedTabs.insert(
+                TrashedNoteTab(tab: removedTab, deletedAt: currentDate, originalIndex: removedIndex),
+                at: 0
+            )
+        }
         if wasActive {
             let nextIndex = min(removedIndex, tabs.count - 1)
             activeTabID = tabs[nextIndex].id
@@ -122,11 +136,47 @@ final class NoteStore: ObservableObject {
     }
 
     func restoreLastDeletedTab() {
-        guard let recentlyDeletedNote else { return }
-        let insertionIndex = min(max(recentlyDeletedNote.index, 0), tabs.count)
-        tabs.insert(recentlyDeletedNote.tab, at: insertionIndex)
-        activeTabID = recentlyDeletedNote.tab.id
-        self.recentlyDeletedNote = nil
+        pruneExpiredTrash()
+        guard let latest = trashedTabs.first else { return }
+        restoreTrashedTab(latest.id)
+    }
+
+    func restoreTrashedTab(_ id: UUID) {
+        let currentDate = now()
+        let pruned = NoteStorage.pruningExpiredTrash(trashedTabs, now: currentDate)
+        let didPrune = pruned != trashedTabs
+        if didPrune {
+            trashedTabs = pruned
+        }
+        guard let trashIndex = trashedTabs.firstIndex(where: { $0.id == id }) else {
+            if didPrune {
+                scheduleSave()
+            }
+            return
+        }
+        let entry = trashedTabs.remove(at: trashIndex)
+        let insertionIndex = min(max(entry.originalIndex, 0), tabs.count)
+        tabs.insert(entry.tab, at: insertionIndex)
+        activeTabID = entry.tab.id
+        scheduleSave()
+    }
+
+    func permanentlyDeleteTrashedTab(_ id: UUID) {
+        guard let trashIndex = trashedTabs.firstIndex(where: { $0.id == id }) else { return }
+        trashedTabs.remove(at: trashIndex)
+        scheduleSave()
+    }
+
+    func emptyTrash() {
+        guard !trashedTabs.isEmpty else { return }
+        trashedTabs.removeAll()
+        scheduleSave()
+    }
+
+    func pruneExpiredTrash() {
+        let pruned = NoteStorage.pruningExpiredTrash(trashedTabs, now: now())
+        guard pruned != trashedTabs else { return }
+        trashedTabs = pruned
         scheduleSave()
     }
 
@@ -173,8 +223,17 @@ final class NoteStore: ObservableObject {
         )
     }
 
+    func trashedTitle(for item: TrashedNoteTab, language: AppLanguage = .english) -> String {
+        let untitled = AppStrings(language: language).untitledNote
+        return NoteTitleExtractor.title(
+            for: item.tab.text,
+            index: max(item.originalIndex, 0),
+            untitledPrefix: untitled
+        )
+    }
+
     var canRestoreDeletedNote: Bool {
-        recentlyDeletedNote != nil
+        !trashedTabs.isEmpty
     }
 
     func flush(waitForDisk: Bool = true) {
@@ -200,8 +259,14 @@ final class NoteStore: ObservableObject {
             return
         }
 
-        let savedAt = Date()
-        let snapshot = PersistedNotes(tabs: tabs, activeTabID: activeTabID, savedAt: savedAt)
+        let savedAt = now()
+        trashedTabs = NoteStorage.pruningExpiredTrash(trashedTabs, now: savedAt)
+        let snapshot = PersistedNotes(
+            tabs: tabs,
+            activeTabID: activeTabID,
+            trashedTabs: trashedTabs,
+            savedAt: savedAt
+        )
         isDirty = false
 
         guard let archiveData = try? JSONEncoder().encode(snapshot) else { return }
@@ -259,9 +324,11 @@ final class NoteStore: ObservableObject {
                 let resolvedActiveID = existingSnapshot.tabs.contains(where: { $0.id == existingSnapshot.activeTabID })
                     ? existingSnapshot.activeTabID
                     : existingSnapshot.tabs[0].id
+                let prunedTrash = NoteStorage.pruningExpiredTrash(existingSnapshot.trashedTabs, now: now())
                 let normalizedSnapshot = PersistedNotes(
                     tabs: existingSnapshot.tabs,
                     activeTabID: resolvedActiveID,
+                    trashedTabs: prunedTrash,
                     savedAt: existingSnapshot.savedAt
                 )
                 let archiveData: Data
@@ -274,11 +341,11 @@ final class NoteStore: ObservableObject {
                 pendingSave?.cancel()
                 pendingSave = nil
                 isDirty = false
-                recentlyDeletedNote = nil
                 archiveURL = targetArchiveURL
                 storageDirectoryURL = validatedDirectory
                 tabs = normalizedSnapshot.tabs
                 activeTabID = resolvedActiveID
+                trashedTabs = normalizedSnapshot.trashedTabs
 
                 NoteStorage.writeDefaultsSnapshot(
                     normalizedSnapshot,
@@ -298,7 +365,14 @@ final class NoteStore: ObservableObject {
                     previousDirectoryURL: previousDirectoryURL
                 )
             } else {
-                let snapshot = PersistedNotes(tabs: tabs, activeTabID: activeTabID, savedAt: Date())
+                let currentDate = now()
+                trashedTabs = NoteStorage.pruningExpiredTrash(trashedTabs, now: currentDate)
+                let snapshot = PersistedNotes(
+                    tabs: tabs,
+                    activeTabID: activeTabID,
+                    trashedTabs: trashedTabs,
+                    savedAt: currentDate
+                )
                 let archiveData: Data
                 do {
                     archiveData = try JSONEncoder().encode(snapshot)
@@ -401,12 +475,18 @@ final class NoteStore: ObservableObject {
 
     func reloadFromDiskIfClean() {
         guard !isDirty, pendingSave == nil else { return }
-        let latest = Self.loadStateSynchronized(defaults: defaults, archiveURL: archiveURL)
+        let latest = Self.loadStateSynchronized(defaults: defaults, archiveURL: archiveURL, now: now())
         if tabs != latest.tabs {
             tabs = latest.tabs
         }
         if activeTabID != latest.activeTabID {
             activeTabID = latest.activeTabID
+        }
+        if trashedTabs != latest.trashedTabs {
+            trashedTabs = latest.trashedTabs
+        }
+        if latest.didPruneExpiredTrash {
+            persistNow()
         }
     }
 
@@ -444,8 +524,14 @@ final class NoteStore: ObservableObject {
 
     private func persistNow() {
         isDirty = false
-        let savedAt = Date()
-        let snapshot = PersistedNotes(tabs: tabs, activeTabID: activeTabID, savedAt: savedAt)
+        let savedAt = now()
+        trashedTabs = NoteStorage.pruningExpiredTrash(trashedTabs, now: savedAt)
+        let snapshot = PersistedNotes(
+            tabs: tabs,
+            activeTabID: activeTabID,
+            trashedTabs: trashedTabs,
+            savedAt: savedAt
+        )
 
         guard let archiveData = try? JSONEncoder().encode(snapshot) else { return }
         NoteStorage.writeDefaultsSnapshot(snapshot, archiveData: archiveData, defaults: defaults)
@@ -462,14 +548,15 @@ final class NoteStore: ObservableObject {
 
     private static func loadStateSynchronized(
         defaults: UserDefaults,
-        archiveURL: URL?
-    ) -> (tabs: [NoteTab], activeTabID: UUID) {
+        archiveURL: URL?,
+        now: Date = Date()
+    ) -> LoadedNotesState {
         guard let archiveURL else {
-            return NoteStorage.loadInitialState(defaults: defaults, archiveURL: nil)
+            return NoteStorage.loadInitialNotesState(defaults: defaults, archiveURL: nil, now: now)
         }
         return (try? NoteStorage.withExclusiveFileLock(for: archiveURL) {
-            NoteStorage.loadInitialState(defaults: defaults, archiveURL: archiveURL)
-        }) ?? NoteStorage.loadInitialState(defaults: defaults, archiveURL: archiveURL)
+            NoteStorage.loadInitialNotesState(defaults: defaults, archiveURL: archiveURL, now: now)
+        }) ?? NoteStorage.loadInitialNotesState(defaults: defaults, archiveURL: archiveURL, now: now)
     }
 
     static func defaultUserDefaults() -> UserDefaults {
