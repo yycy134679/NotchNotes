@@ -474,6 +474,58 @@ struct AppStrings: Sendable {
         isChinese ? "拖拽调整列表宽度，双击恢复默认" : "Drag to resize list, double-click to reset"
     }
 
+    var trashTitle: String {
+        isChinese ? "回收站" : "Trash"
+    }
+
+    var backToNotes: String {
+        isChinese ? "返回待办列表" : "Back to notes"
+    }
+
+    var emptyTrash: String {
+        isChinese ? "清空" : "Empty"
+    }
+
+    var emptyTrashInlinePrompt: String {
+        isChinese ? "确认清空？" : "Empty all?"
+    }
+
+    var cancelAction: String {
+        isChinese ? "取消" : "Cancel"
+    }
+
+    var restoreNote: String {
+        isChinese ? "恢复" : "Restore"
+    }
+
+    var deletePermanently: String {
+        isChinese ? "彻底删除" : "Delete Permanently"
+    }
+
+    var trashEmptyTitle: String {
+        isChinese ? "回收站为空" : "Trash is empty"
+    }
+
+    var trashEmptySubtitle: String {
+        isChinese ? "删除的待办会在这里保留 7 天" : "Deleted notes stay here for 7 days"
+    }
+
+    func trashRemainingDays(_ days: Int) -> String {
+        if days <= 0 {
+            return isChinese ? "今天过期" : "Expires today"
+        }
+        return isChinese ? "还剩 \(days) 天" : "\(days)d left"
+    }
+
+    func trashRetentionBanner(_ days: Int) -> String {
+        if days <= 0 {
+            return isChinese ? "此待办位于回收站，将于今天自动清除" : "In Trash · Expires today"
+        }
+        return isChinese
+            ? "此待办位于回收站，\(days) 天后自动清除"
+            : "In Trash · Auto-deletes in \(days)d"
+    }
+
     var deleteNote: String {
         isChinese ? "删除笔记" : "Delete note"
     }

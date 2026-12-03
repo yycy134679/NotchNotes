@@ -100,6 +100,8 @@ struct NotebookView: View {
     private static let splitCoordinateSpace = "notebookSplitContainer"
     @State private var dragStartSidebarWidth: CGFloat?
     @State private var isHoveringResizeDivider = false
+    @State private var isShowingTrash = false
+    @State private var selectedTrashedTabID: UUID?
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -141,17 +143,39 @@ struct NotebookView: View {
             ZStack(alignment: .leading) {
                 HStack(spacing: 0) {
                     if !settingsStore.isSidebarHidden {
-                        NoteSidebarView(
-                            store: store,
-                            editorInteractionState: editorInteractionState,
-                            size: sidebarSize,
-                            language: settingsStore.language,
-                            onHideSidebar: {
-                                withAnimation(sidebarToggleAnimation) {
-                                    settingsStore.isSidebarHidden = true
-                                }
+                        Group {
+                            if isShowingTrash {
+                                TrashSidebarView(
+                                    store: store,
+                                    selectedTrashedTabID: $selectedTrashedTabID,
+                                    size: sidebarSize,
+                                    language: settingsStore.language,
+                                    onBack: {
+                                        withAnimation(sidebarToggleAnimation) {
+                                            isShowingTrash = false
+                                        }
+                                    },
+                                    onRestore: { id in
+                                        restoreFromTrash(id)
+                                    }
+                                )
+                            } else {
+                                NoteSidebarView(
+                                    store: store,
+                                    editorInteractionState: editorInteractionState,
+                                    size: sidebarSize,
+                                    language: settingsStore.language,
+                                    onHideSidebar: {
+                                        withAnimation(sidebarToggleAnimation) {
+                                            settingsStore.isSidebarHidden = true
+                                        }
+                                    },
+                                    onOpenTrash: {
+                                        openTrash()
+                                    }
+                                )
                             }
-                        )
+                        }
                         .frame(width: sidebarSize.width, height: sidebarSize.height)
                         .background(Color(red: 0.045, green: 0.045, blue: 0.055))
                         .transition(.move(edge: .leading).combined(with: .opacity))
@@ -163,23 +187,41 @@ struct NotebookView: View {
                             .animation(.easeOut(duration: 0.10), value: isDraggingResizeDivider)
                     }
 
-                    MarkdownEditorPanel(
-                        store: store,
-                        settingsStore: settingsStore,
-                        imageStore: imageStore,
-                        workspaceState: workspaceState,
-                        editorInteractionState: editorInteractionState,
-                        slashSession: slashSession,
-                        size: noteEditorSize,
-                        drawerSize: layout.expandedSize,
-                        onShowSidebar: {
-                            withAnimation(sidebarToggleAnimation) {
-                                settingsStore.isSidebarHidden = false
+                    if isShowingTrash && !settingsStore.isSidebarHidden {
+                        TrashPreviewPanel(
+                            item: selectedTrashedTab,
+                            size: noteEditorSize,
+                            language: settingsStore.language,
+                            onRestore: { id in
+                                restoreFromTrash(id)
+                            },
+                            onDeletePermanently: { id in
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    store.permanentlyDeleteTrashedTab(id)
+                                }
                             }
-                        }
-                    )
-                    .frame(width: noteEditorSize.width, height: noteEditorSize.height)
-                    .background(Color(red: 0.06, green: 0.06, blue: 0.07))
+                        )
+                        .frame(width: noteEditorSize.width, height: noteEditorSize.height)
+                        .background(Color(red: 0.06, green: 0.06, blue: 0.07))
+                    } else {
+                        MarkdownEditorPanel(
+                            store: store,
+                            settingsStore: settingsStore,
+                            imageStore: imageStore,
+                            workspaceState: workspaceState,
+                            editorInteractionState: editorInteractionState,
+                            slashSession: slashSession,
+                            size: noteEditorSize,
+                            drawerSize: layout.expandedSize,
+                            onShowSidebar: {
+                                withAnimation(sidebarToggleAnimation) {
+                                    settingsStore.isSidebarHidden = false
+                                }
+                            }
+                        )
+                        .frame(width: noteEditorSize.width, height: noteEditorSize.height)
+                        .background(Color(red: 0.06, green: 0.06, blue: 0.07))
+                    }
                 }
 
                 if !settingsStore.isSidebarHidden {
@@ -270,9 +312,24 @@ struct NotebookView: View {
             )
         }
         .onChange(of: drawerState.isExpanded) { _, isExpanded in
-            if !isExpanded {
+            if isExpanded {
+                store.pruneExpiredTrash()
+            } else {
                 slashSession.reset()
                 editorInteractionState.onSlashSessionDidUpdate?()
+                isShowingTrash = false
+            }
+        }
+        .onChange(of: settingsStore.isSidebarHidden) { _, isHidden in
+            if isHidden {
+                isShowingTrash = false
+            }
+        }
+        .onChange(of: store.trashedTabs.map(\.id)) { _, ids in
+            if let current = selectedTrashedTabID, !ids.contains(current) {
+                selectedTrashedTabID = ids.first
+            } else if selectedTrashedTabID == nil {
+                selectedTrashedTabID = ids.first
             }
         }
         .onDisappear {
@@ -366,6 +423,29 @@ struct NotebookView: View {
         let didAcceptDrop = fileShelfStore.acceptDrop(urls)
         workspaceState.isShelfDropTargeted = false
         return didAcceptDrop
+    }
+
+    private var selectedTrashedTab: TrashedNoteTab? {
+        if let selectedTrashedTabID,
+           let match = store.trashedTabs.first(where: { $0.id == selectedTrashedTabID }) {
+            return match
+        }
+        return store.trashedTabs.first
+    }
+
+    private func openTrash() {
+        store.pruneExpiredTrash()
+        selectedTrashedTabID = store.trashedTabs.first?.id
+        withAnimation(sidebarToggleAnimation) {
+            isShowingTrash = true
+        }
+    }
+
+    private func restoreFromTrash(_ id: UUID) {
+        withAnimation(sidebarToggleAnimation) {
+            store.restoreTrashedTab(id)
+            isShowingTrash = false
+        }
     }
 
 }
@@ -962,8 +1042,10 @@ struct NoteSidebarView: View {
     let size: CGSize
     var language: AppLanguage = .english
     var onHideSidebar: (() -> Void)? = nil
+    var onOpenTrash: (() -> Void)? = nil
 
     private let headerHeight: CGFloat = 34
+    private let footerHeight: CGFloat = 32
 
     private var strings: AppStrings {
         AppStrings(language: language)
@@ -1050,7 +1132,7 @@ struct NoteSidebarView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 6)
                 }
-                .frame(width: size.width, height: max(size.height - headerHeight - 1, 0), alignment: .top)
+                .frame(width: size.width, height: listHeight, alignment: .top)
                 .onAppear {
                     proxy.scrollTo(store.activeTabID)
                 }
@@ -1061,9 +1143,54 @@ struct NoteSidebarView: View {
                     scrollToTab(store.activeTabID, using: proxy)
                 }
             }
+
+            if let onOpenTrash {
+                Rectangle()
+                    .fill(.white.opacity(0.05))
+                    .frame(width: size.width, height: 1)
+
+                Button(action: onOpenTrash) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.56))
+
+                        Text(strings.trashTitle)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.66))
+                            .lineLimit(1)
+
+                        Spacer(minLength: 4)
+
+                        if !store.trashedTabs.isEmpty {
+                            Text("\(store.trashedTabs.count)")
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.74))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(.white.opacity(0.11))
+                                )
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(width: size.width, height: footerHeight)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pointingHandCursor()
+                .help(strings.trashTitle)
+                .accessibilityLabel(strings.trashTitle)
+            }
         }
         .frame(width: size.width, height: size.height, alignment: .top)
         .contentShape(Rectangle())
+    }
+
+    private var listHeight: CGFloat {
+        let footerContribution = onOpenTrash != nil ? (footerHeight + 1) : 0
+        return max(size.height - headerHeight - 1 - footerContribution, 0)
     }
 
     private var tabSwitchAnimation: Animation {
