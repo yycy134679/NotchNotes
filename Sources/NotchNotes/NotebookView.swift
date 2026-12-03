@@ -1044,8 +1044,19 @@ struct NoteSidebarView: View {
     var onHideSidebar: (() -> Void)? = nil
     var onOpenTrash: (() -> Void)? = nil
 
+    private static let listCoordinateSpace = "noteSidebarListSpace"
     private let headerHeight: CGFloat = 34
     private let footerHeight: CGFloat = 32
+    private let rowHeight: CGFloat = 30
+    private let rowSpacing: CGFloat = 3
+
+    @State private var draggingTabID: UUID?
+    @State private var dragStartIndex: Int?
+    @State private var dragTranslationY: CGFloat = 0
+
+    private var rowPitch: CGFloat {
+        rowHeight + rowSpacing
+    }
 
     private var strings: AppStrings {
         AppStrings(language: language)
@@ -1097,14 +1108,17 @@ struct NoteSidebarView: View {
 
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 3) {
-                        ForEach(store.tabs) { tab in
+                    VStack(spacing: rowSpacing) {
+                        ForEach(Array(store.tabs.enumerated()), id: \.element.id) { index, tab in
                             let isSelected = tab.id == store.activeTabID
+                            let isDragging = draggingTabID == tab.id
                             let title = store.title(for: tab.id, language: language)
                             NoteSidebarRowView(
                                 title: title,
                                 language: language,
                                 isSelected: isSelected,
+                                isDragging: isDragging,
+                                isAnyRowDragging: draggingTabID != nil,
                                 canClose: store.tabs.count > 1,
                                 canRestoreDeletedNote: store.canRestoreDeletedNote,
                                 onSelect: {
@@ -1127,8 +1141,28 @@ struct NoteSidebarView: View {
                                 }
                             )
                             .id(tab.id)
+                            .offset(y: dragOffset(for: tab.id, currentIndex: index))
+                            .zIndex(isDragging ? 10 : 0)
+                            .highPriorityGesture(
+                                DragGesture(
+                                    minimumDistance: 6,
+                                    coordinateSpace: .named(Self.listCoordinateSpace)
+                                )
+                                .onChanged { value in
+                                    handleRowDragChanged(
+                                        tabID: tab.id,
+                                        translationY: value.translation.height,
+                                        proxy: proxy
+                                    )
+                                }
+                                .onEnded { _ in
+                                    endRowDrag()
+                                },
+                                including: store.tabs.count > 1 ? .all : .none
+                            )
                         }
                     }
+                    .coordinateSpace(name: Self.listCoordinateSpace)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 6)
                 }
@@ -1137,10 +1171,15 @@ struct NoteSidebarView: View {
                     proxy.scrollTo(store.activeTabID)
                 }
                 .onChange(of: store.activeTabID) { _, newTabID in
+                    guard draggingTabID == nil else { return }
                     scrollToTab(newTabID, using: proxy)
                 }
                 .onChange(of: store.tabs.map(\.id)) { _, _ in
+                    guard draggingTabID == nil else { return }
                     scrollToTab(store.activeTabID, using: proxy)
+                }
+                .onDisappear {
+                    endRowDrag()
                 }
             }
 
@@ -1197,6 +1236,51 @@ struct NoteSidebarView: View {
         .spring(response: 0.26, dampingFraction: 0.82)
     }
 
+    private var reorderAnimation: Animation {
+        .spring(response: 0.22, dampingFraction: 0.86)
+    }
+
+    private func dragOffset(for tabID: UUID, currentIndex: Int) -> CGFloat {
+        guard draggingTabID == tabID, let startIndex = dragStartIndex else { return 0 }
+        return dragTranslationY - CGFloat(currentIndex - startIndex) * rowPitch
+    }
+
+    private func handleRowDragChanged(
+        tabID: UUID,
+        translationY: CGFloat,
+        proxy: ScrollViewProxy
+    ) {
+        guard store.tabs.count > 1 else { return }
+        if draggingTabID != tabID {
+            guard let initialIndex = store.tabs.firstIndex(where: { $0.id == tabID }) else { return }
+            draggingTabID = tabID
+            dragStartIndex = initialIndex
+        }
+        dragTranslationY = translationY
+
+        guard let startIndex = dragStartIndex,
+              let currentIndex = store.tabs.firstIndex(where: { $0.id == tabID }) else {
+            return
+        }
+
+        let stepsMoved = Int((translationY / rowPitch).rounded())
+        let targetIndex = min(max(startIndex + stepsMoved, 0), store.tabs.count - 1)
+        guard targetIndex != currentIndex else { return }
+
+        withAnimation(reorderAnimation) {
+            store.moveTab(id: tabID, toIndex: targetIndex)
+        }
+        proxy.scrollTo(tabID)
+    }
+
+    private func endRowDrag() {
+        withAnimation(reorderAnimation) {
+            draggingTabID = nil
+            dragStartIndex = nil
+            dragTranslationY = 0
+        }
+    }
+
     private func scrollToTab(_ id: UUID, using proxy: ScrollViewProxy) {
         withAnimation(tabSwitchAnimation) {
             proxy.scrollTo(id)
@@ -1218,6 +1302,8 @@ private struct NoteSidebarRowView: View {
     let title: String
     let language: AppLanguage
     let isSelected: Bool
+    let isDragging: Bool
+    let isAnyRowDragging: Bool
     let canClose: Bool
     let canRestoreDeletedNote: Bool
     let onSelect: () -> Void
@@ -1232,7 +1318,7 @@ private struct NoteSidebarRowView: View {
     }
 
     private var showsCloseButton: Bool {
-        canClose && (isHovering || isSelected)
+        canClose && !isAnyRowDragging && (isHovering || isSelected)
     }
 
     var body: some View {
@@ -1242,23 +1328,25 @@ private struct NoteSidebarRowView: View {
                 .frame(width: 2.5, height: 14)
                 .padding(.leading, 4)
 
-            Button(action: onSelect) {
-                Text(title)
-                    .font(.system(size: 12, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(.white.opacity(titleOpacity))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-                    .padding(.leading, 2)
-                    .padding(.trailing, showsCloseButton ? 0 : 8)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(
-                isSelected
-                    ? strings.currentNoteAccessibility(title)
-                    : strings.openNoteAccessibility(title)
-            )
+            Text(title)
+                .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                .foregroundStyle(.white.opacity(titleOpacity))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                .padding(.leading, 2)
+                .padding(.trailing, showsCloseButton ? 0 : 8)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard !isAnyRowDragging else { return }
+                    onSelect()
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(
+                    isSelected
+                        ? strings.currentNoteAccessibility(title)
+                        : strings.openNoteAccessibility(title)
+                )
 
             if showsCloseButton {
                 Button(action: onClose) {
@@ -1291,8 +1379,11 @@ private struct NoteSidebarRowView: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .stroke(.white.opacity(borderOpacity), lineWidth: 1)
         }
+        .scaleEffect(isDragging ? 1.02 : 1)
+        .shadow(color: .black.opacity(isDragging ? 0.36 : 0), radius: isDragging ? 6 : 0, y: isDragging ? 3 : 0)
         .animation(.easeOut(duration: 0.12), value: isHovering)
         .animation(.easeOut(duration: 0.14), value: isSelected)
+        .animation(.easeOut(duration: 0.14), value: isDragging)
         .onHover { hovering in
             isHovering = hovering
             if !hovering {
@@ -1320,24 +1411,30 @@ private struct NoteSidebarRowView: View {
     }
 
     private var titleOpacity: CGFloat {
-        if isSelected {
+        if isDragging || isSelected {
             return 0.96
         }
-        return isHovering ? 0.84 : 0.62
+        return (!isAnyRowDragging && isHovering) ? 0.84 : 0.62
     }
 
     private var backgroundOpacity: CGFloat {
-        if isSelected {
-            return isHovering ? 0.13 : 0.105
+        if isDragging {
+            return 0.18
         }
-        return isHovering ? 0.055 : 0
+        if isSelected {
+            return (isHovering && !isAnyRowDragging) ? 0.13 : 0.105
+        }
+        return (!isAnyRowDragging && isHovering) ? 0.055 : 0
     }
 
     private var borderOpacity: CGFloat {
+        if isDragging {
+            return 0.24
+        }
         if isSelected {
             return 0.12
         }
-        return isHovering ? 0.05 : 0
+        return (!isAnyRowDragging && isHovering) ? 0.05 : 0
     }
 }
 

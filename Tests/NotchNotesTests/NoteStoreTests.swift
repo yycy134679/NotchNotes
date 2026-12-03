@@ -576,6 +576,38 @@ final class NoteStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.tabs.contains(where: { $0.text == "Added via CLI" }))
     }
 
+    func testMoveTabReordersAndPersistsAcrossReload() throws {
+        let environment = try makeEnvironment()
+        defer { environment.cleanUp() }
+
+        let store = NoteStore(
+            defaults: environment.defaults,
+            archiveURL: environment.archiveURL
+        )
+        let firstID = store.activeTabID
+        store.updateText("First")
+        let secondID = store.addTab(text: "Second", select: false).id
+        let thirdID = store.addTab(text: "Third", select: false).id
+
+        store.moveTab(id: thirdID, toIndex: 0)
+        XCTAssertEqual(store.tabs.map(\.id), [thirdID, firstID, secondID])
+        XCTAssertEqual(store.activeTabID, firstID)
+
+        store.moveTab(id: thirdID, toIndex: 99)
+        XCTAssertEqual(store.tabs.map(\.id), [firstID, secondID, thirdID])
+
+        store.moveTab(id: secondID, toIndex: -5)
+        XCTAssertEqual(store.tabs.map(\.id), [secondID, firstID, thirdID])
+        store.flush()
+
+        let reloaded = NoteStore(
+            defaults: environment.defaults,
+            archiveURL: environment.archiveURL
+        )
+        XCTAssertEqual(reloaded.tabs.map(\.id), [secondID, firstID, thirdID])
+        XCTAssertEqual(reloaded.activeTabID, firstID)
+    }
+
     private func makeEnvironment() throws -> TestEnvironment {
         let suiteName = "NoteStoreTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))

@@ -187,6 +187,15 @@ final class NoteStore: ObservableObject {
         scheduleSave()
     }
 
+    func moveTab(id: UUID, toIndex destinationIndex: Int) {
+        guard let sourceIndex = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let clampedDestination = min(max(destinationIndex, 0), tabs.count - 1)
+        guard sourceIndex != clampedDestination else { return }
+        let tab = tabs.remove(at: sourceIndex)
+        tabs.insert(tab, at: clampedDestination)
+        scheduleSave()
+    }
+
     func updateSelection(for id: UUID, range: NSRange) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let clamped = clampedRange(range, text: tabs[index].text)
