@@ -67,6 +67,7 @@ final class NativeTextView: NSTextView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
         // Forward appearance changes to the embedder-supplied syntax highlighter
         // via the notification name it registered. The engine doesn't know any
         // app-specific notification names; this hook is opt-in per highlighter.

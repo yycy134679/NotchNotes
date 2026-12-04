@@ -363,8 +363,16 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
                 yRadius: max(3, size * 0.28)
             )
 
+            let effectiveAppearance = textLayoutManager?.textContainer?.textView?.effectiveAppearance
+                ?? NSApp.effectiveAppearance
+            let isDarkMode = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+
             if isChecked {
-                NSColor(calibratedRed: 0.69, green: 0.93, blue: 0.81, alpha: 1.0).setFill()
+                if isDarkMode {
+                    NSColor(calibratedRed: 0.69, green: 0.93, blue: 0.81, alpha: 1.0).setFill()
+                } else {
+                    NSColor(calibratedRed: 0.19, green: 0.72, blue: 0.48, alpha: 1.0).setFill()
+                }
                 checkboxPath.fill()
 
                 let checkPath = NSBezierPath()
@@ -374,12 +382,24 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
                 checkPath.move(to: CGPoint(x: boxRect.minX + size * 0.26, y: boxRect.midY + size * 0.02))
                 checkPath.line(to: CGPoint(x: boxRect.minX + size * 0.43, y: boxRect.maxY - size * 0.27))
                 checkPath.line(to: CGPoint(x: boxRect.maxX - size * 0.22, y: boxRect.minY + size * 0.30))
-                NSColor(calibratedRed: 0.06, green: 0.07, blue: 0.08, alpha: 1.0).setStroke()
+                if isDarkMode {
+                    NSColor(calibratedRed: 0.06, green: 0.07, blue: 0.08, alpha: 1.0).setStroke()
+                } else {
+                    NSColor.white.setStroke()
+                }
                 checkPath.stroke()
             } else {
-                NSColor(white: 1.0, alpha: 0.035).setFill()
+                if isDarkMode {
+                    NSColor(white: 1.0, alpha: 0.035).setFill()
+                } else {
+                    NSColor(white: 0.0, alpha: 0.03).setFill()
+                }
                 checkboxPath.fill()
-                NSColor(white: 1.0, alpha: 0.30).setStroke()
+                if isDarkMode {
+                    NSColor(white: 1.0, alpha: 0.30).setStroke()
+                } else {
+                    NSColor(white: 0.0, alpha: 0.34).setStroke()
+                }
                 checkboxPath.lineWidth = 1
                 checkboxPath.stroke()
             }
