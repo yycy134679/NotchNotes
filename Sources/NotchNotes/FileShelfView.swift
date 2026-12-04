@@ -9,6 +9,7 @@ struct FileShelfView: View {
     @ObservedObject var workspaceState: NotebookWorkspaceState
     let size: CGSize
     var language: AppLanguage = .english
+    @Environment(\.colorScheme) private var colorScheme
     @StateObject private var previewController = FileShelfPreviewController()
     @State private var selection = FileShelfSelection()
     @State private var itemFrames: [UUID: CGRect] = [:]
@@ -17,6 +18,10 @@ struct FileShelfView: View {
     @State private var keyboardFocusGeneration = 0
 
     private let selectionCoordinateSpace = "file-shelf-selection"
+
+    private var theme: NotchTheme {
+        NotchTheme(colorScheme: colorScheme)
+    }
 
     private var strings: AppStrings {
         AppStrings(language: language)
@@ -54,10 +59,10 @@ struct FileShelfView: View {
                selectionRect.width >= 3,
                selectionRect.height >= 3 {
                 Rectangle()
-                    .fill(Color.white.opacity(0.055))
+                    .fill(theme.ink(0.055))
                     .overlay {
                         Rectangle()
-                            .stroke(Color.white.opacity(0.34), lineWidth: 1)
+                            .stroke(theme.ink(0.34), lineWidth: 1)
                     }
                     .frame(width: selectionRect.width, height: selectionRect.height)
                     .offset(x: selectionRect.minX, y: selectionRect.minY)
@@ -69,17 +74,20 @@ struct FileShelfView: View {
         .contentShape(Rectangle())
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(.white.opacity(workspaceState.isShelfDropTargeted ? 0.055 : 0.025))
+                .fill(theme.ink(
+                    dark: workspaceState.isShelfDropTargeted ? 0.055 : 0.025,
+                    light: workspaceState.isShelfDropTargeted ? 0.06 : 0.03
+                ))
         )
         .overlay {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(
-                    .white.opacity(workspaceState.isShelfDropTargeted ? 0.16 : 0),
+                    theme.ink(workspaceState.isShelfDropTargeted ? 0.16 : 0),
                     lineWidth: 1
                 )
         }
         .shadow(
-            color: .black.opacity(workspaceState.isShelfDropTargeted ? 0.24 : 0),
+            color: .black.opacity(workspaceState.isShelfDropTargeted ? (theme.isLight ? 0.10 : 0.24) : 0),
             radius: 18,
             y: 8
         )
@@ -127,7 +135,7 @@ struct FileShelfView: View {
             Text(strings.releaseToAdd)
                 .font(.system(size: 10, weight: .semibold))
         }
-        .foregroundStyle(Color.white.opacity(0.58))
+        .foregroundStyle(theme.ink(0.58))
     }
 
     private var shelfItems: some View {
@@ -316,8 +324,13 @@ private struct FileShelfChip: View {
     let onSelectAll: () -> Void
     let onPreview: () -> Void
     let onDeleteSelected: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovering = false
     @State private var thumbnail: NSImage?
+
+    private var theme: NotchTheme {
+        NotchTheme(colorScheme: colorScheme)
+    }
 
     private var strings: AppStrings {
         AppStrings(language: language)
@@ -380,16 +393,16 @@ private struct FileShelfChip: View {
                     if !isAvailable {
                         Image(systemName: "exclamationmark.circle.fill")
                             .font(.system(size: 9))
-                            .foregroundStyle(.orange.opacity(0.72))
-                            .background(Circle().fill(Color.black))
+                            .foregroundStyle(.orange.opacity(0.82))
+                            .background(Circle().fill(theme.drawerBackground))
                     }
                 }
 
                 Text(displayName)
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(
-                        .white.opacity(
-                            isAvailable ? (isSelected ? 0.92 : 0.66) : 0.34
+                        theme.ink(
+                            isAvailable ? (isSelected ? 0.92 : 0.68) : 0.36
                         )
                     )
                     .lineLimit(1)
@@ -415,14 +428,15 @@ private struct FileShelfChip: View {
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(
-                    .white.opacity(
-                        isSelected ? 0.12 : (isHovering ? 0.065 : 0)
+                    theme.ink(
+                        dark: isSelected ? 0.12 : (isHovering ? 0.065 : 0),
+                        light: isSelected ? 0.09 : (isHovering ? 0.05 : 0)
                     )
                 )
         )
         .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(.white.opacity(isSelected ? 0.20 : 0), lineWidth: 1)
+                .stroke(theme.ink(isSelected ? 0.20 : 0), lineWidth: 1)
         }
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .animation(.easeOut(duration: 0.13), value: isHovering)
@@ -465,7 +479,7 @@ private struct FileShelfChip: View {
                 .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .stroke(.white.opacity(0.12), lineWidth: 0.5)
+                        .stroke(theme.ink(0.12), lineWidth: 0.5)
                 }
         } else {
             Image(nsImage: fileIcon)

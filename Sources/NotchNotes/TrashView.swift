@@ -9,10 +9,15 @@ struct TrashSidebarView: View {
     let onBack: () -> Void
     let onRestore: (UUID) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isConfirmingEmpty = false
 
     private let headerHeight: CGFloat = 34
     private let confirmBannerHeight: CGFloat = 34
+
+    private var theme: NotchTheme {
+        NotchTheme(colorScheme: colorScheme)
+    }
 
     private var strings: AppStrings {
         AppStrings(language: language)
@@ -33,7 +38,7 @@ struct TrashSidebarView: View {
 
                 Text(strings.trashTitle)
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.86))
+                    .foregroundStyle(theme.ink(0.86))
                     .lineLimit(1)
 
                 Spacer(minLength: 4)
@@ -59,7 +64,7 @@ struct TrashSidebarView: View {
             .frame(width: size.width, height: headerHeight)
 
             Rectangle()
-                .fill(.white.opacity(0.05))
+                .fill(theme.separatorColor)
                 .frame(width: size.width, height: 1)
 
             if isConfirmingEmpty && !store.trashedTabs.isEmpty {
@@ -78,7 +83,7 @@ struct TrashSidebarView: View {
                     } label: {
                         Text(strings.cancelAction)
                             .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.66))
+                            .foregroundStyle(theme.ink(0.66))
                             .padding(.horizontal, 5)
                             .frame(height: 20)
                     }
@@ -98,7 +103,7 @@ struct TrashSidebarView: View {
                             .frame(height: 20)
                             .background(
                                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(.red.opacity(0.78))
+                                    .fill(.red.opacity(0.82))
                             )
                     }
                     .buttonStyle(.plain)
@@ -108,7 +113,7 @@ struct TrashSidebarView: View {
                 .background(.red.opacity(0.10))
 
                 Rectangle()
-                    .fill(.white.opacity(0.05))
+                    .fill(theme.separatorColor)
                     .frame(width: size.width, height: 1)
             }
 
@@ -116,13 +121,13 @@ struct TrashSidebarView: View {
                 VStack(spacing: 6) {
                     Image(systemName: "trash")
                         .font(.system(size: 18, weight: .light))
-                        .foregroundStyle(.white.opacity(0.28))
+                        .foregroundStyle(theme.ink(0.28))
                     Text(strings.trashEmptyTitle)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.54))
+                        .foregroundStyle(theme.ink(0.54))
                     Text(strings.trashEmptySubtitle)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.white.opacity(0.34))
+                        .foregroundStyle(theme.ink(0.38))
                         .multilineTextAlignment(.center)
                 }
                 .padding(.horizontal, 12)
@@ -184,7 +189,12 @@ private struct TrashSidebarRowView: View {
     let onRestore: () -> Void
     let onDeletePermanently: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovering = false
+
+    private var theme: NotchTheme {
+        NotchTheme(colorScheme: colorScheme)
+    }
 
     private var strings: AppStrings {
         AppStrings(language: language)
@@ -193,7 +203,7 @@ private struct TrashSidebarRowView: View {
     var body: some View {
         HStack(spacing: 4) {
             Capsule(style: .continuous)
-                .fill(.white.opacity(isSelected ? 0.72 : 0))
+                .fill(theme.ink(isSelected ? 0.72 : 0))
                 .frame(width: 2.5, height: 18)
                 .padding(.leading, 4)
 
@@ -201,13 +211,13 @@ private struct TrashSidebarRowView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 11.5, weight: isSelected ? .medium : .regular))
-                        .foregroundStyle(.white.opacity(isSelected ? 0.94 : (isHovering ? 0.82 : 0.64)))
+                        .foregroundStyle(theme.ink(isSelected ? 0.94 : (isHovering ? 0.82 : 0.66)))
                         .lineLimit(1)
                         .truncationMode(.tail)
 
                     Text(subtitle)
                         .font(.system(size: 9.5))
-                        .foregroundStyle(.white.opacity(isSelected ? 0.48 : 0.34))
+                        .foregroundStyle(theme.ink(isSelected ? 0.50 : 0.38))
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -221,7 +231,7 @@ private struct TrashSidebarRowView: View {
                 Button(action: onRestore) {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.74))
+                        .foregroundStyle(theme.ink(0.74))
                         .frame(width: 20, height: 20)
                         .contentShape(Rectangle())
                 }
@@ -235,11 +245,14 @@ private struct TrashSidebarRowView: View {
         .frame(minHeight: 38)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(.white.opacity(isSelected ? 0.105 : (isHovering ? 0.055 : 0)))
+                .fill(theme.ink(
+                    dark: isSelected ? 0.105 : (isHovering ? 0.055 : 0),
+                    light: isSelected ? 0.08 : (isHovering ? 0.045 : 0)
+                ))
         )
         .overlay {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(.white.opacity(isSelected ? 0.12 : (isHovering ? 0.05 : 0)), lineWidth: 1)
+                .stroke(theme.ink(isSelected ? 0.12 : (isHovering ? 0.05 : 0)), lineWidth: 1)
         }
         .onHover { isHovering = $0 }
         .help(title)
@@ -266,7 +279,13 @@ struct TrashPreviewPanel: View {
     let onRestore: (UUID) -> Void
     let onDeletePermanently: (UUID) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private let bannerHeight: CGFloat = 38
+
+    private var theme: NotchTheme {
+        NotchTheme(colorScheme: colorScheme)
+    }
 
     private var strings: AppStrings {
         AppStrings(language: language)
@@ -279,11 +298,11 @@ struct TrashPreviewPanel: View {
                 HStack(spacing: 8) {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.56))
+                        .foregroundStyle(theme.ink(0.56))
 
                     Text(strings.trashRetentionBanner(daysRemaining))
                         .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.64))
+                        .foregroundStyle(theme.ink(0.64))
                         .lineLimit(1)
                         .truncationMode(.tail)
 
@@ -294,12 +313,12 @@ struct TrashPreviewPanel: View {
                     } label: {
                         Text(strings.restoreNote)
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.black.opacity(0.9))
+                            .foregroundStyle(theme.inverseInk(0.92))
                             .padding(.horizontal, 10)
                             .frame(height: 24)
                             .background(
                                 Capsule(style: .continuous)
-                                    .fill(.white.opacity(0.88))
+                                    .fill(theme.ink(0.88))
                             )
                     }
                     .buttonStyle(.plain)
@@ -321,16 +340,16 @@ struct TrashPreviewPanel: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(width: size.width, height: bannerHeight)
-                .background(Color(red: 0.055, green: 0.055, blue: 0.065))
+                .background(theme.toolbarBackground)
 
                 Rectangle()
-                    .fill(.white.opacity(0.05))
+                    .fill(theme.separatorColor)
                     .frame(width: size.width, height: 1)
 
                 ScrollView(.vertical, showsIndicators: true) {
                     Text(item.tab.text)
                         .font(.system(size: 13.5))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(theme.ink(0.84))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                         .padding(.horizontal, 16)
@@ -343,13 +362,13 @@ struct TrashPreviewPanel: View {
             VStack(spacing: 8) {
                 Image(systemName: "trash")
                     .font(.system(size: 24, weight: .light))
-                    .foregroundStyle(.white.opacity(0.22))
+                    .foregroundStyle(theme.ink(0.24))
                 Text(strings.trashEmptyTitle)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.48))
+                    .foregroundStyle(theme.ink(0.50))
                 Text(strings.trashEmptySubtitle)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.white.opacity(0.32))
+                    .foregroundStyle(theme.ink(0.36))
             }
             .frame(width: size.width, height: size.height, alignment: .center)
         }

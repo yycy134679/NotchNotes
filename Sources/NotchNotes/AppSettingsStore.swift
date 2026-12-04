@@ -2,6 +2,52 @@ import AppKit
 import Combine
 import CoreGraphics
 import Foundation
+import SwiftUI
+
+enum AppAppearanceMode: String, CaseIterable, Identifiable, Sendable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    func title(for language: AppLanguage) -> String {
+        AppStrings(language: language).appearanceModeTitle(self)
+    }
+
+    var systemImage: String {
+        switch self {
+        case .system:
+            return "circle.lefthalf.filled"
+        case .light:
+            return "sun.max"
+        case .dark:
+            return "moon"
+        }
+    }
+
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .system:
+            return nil
+        case .light:
+            return NSAppearance(named: .aqua)
+        case .dark:
+            return NSAppearance(named: .darkAqua)
+        }
+    }
+
+    var preferredColorScheme: ColorScheme? {
+        switch self {
+        case .system:
+            return nil
+        case .light:
+            return .light
+        case .dark:
+            return .dark
+        }
+    }
+}
 
 enum TriggerMode: String, CaseIterable, Identifiable {
     case hover
@@ -210,6 +256,11 @@ final class AppSettingsStore: ObservableObject {
             defaults.set(isSidebarHidden, forKey: Self.isSidebarHiddenKey)
         }
     }
+    @Published var appearanceMode: AppAppearanceMode {
+        didSet {
+            defaults.set(appearanceMode.rawValue, forKey: Self.appearanceModeKey)
+        }
+    }
     @Published private(set) var isKeepingAwake = false
     @Published private(set) var isUsingExternalKeepAwake = false
     @Published private(set) var isChangingKeepAwake = false
@@ -226,6 +277,7 @@ final class AppSettingsStore: ObservableObject {
     private static let customDrawerHeightKey = "notchNotes.customDrawerHeight"
     private static let sidebarWidthKey = "notchNotes.sidebarWidth"
     private static let isSidebarHiddenKey = "notchNotes.isSidebarHidden"
+    private static let appearanceModeKey = "notchNotes.appearanceMode"
     private static let languageKey = "notchNotes.language"
     private static let ownsSleepDisabledKey = "notchNotes.ownsSleepDisabled"
     private static let completedSleepGuardMigrationKey = "notchNotes.completedPrivilegedSleepGuardMigrationV1"
@@ -325,6 +377,8 @@ final class AppSettingsStore: ObservableObject {
             .map { CGFloat($0.doubleValue) } ?? SidebarWidthBounds.defaultWidth
         sidebarWidth = SidebarWidthBounds.clamp(storedSidebarWidth)
         isSidebarHidden = defaults.bool(forKey: Self.isSidebarHiddenKey)
+        appearanceMode = defaults.string(forKey: Self.appearanceModeKey)
+            .flatMap(AppAppearanceMode.init(rawValue:)) ?? .system
 
         let needsOwnedStateRecovery = defaults.bool(forKey: Self.ownsSleepDisabledKey)
         needsLegacySleepRecovery = needsOwnedStateRecovery

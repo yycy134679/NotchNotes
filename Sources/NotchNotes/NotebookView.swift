@@ -98,10 +98,15 @@ struct NotebookView: View {
     let layout: NotchLayout
 
     private static let splitCoordinateSpace = "notebookSplitContainer"
+    @Environment(\.colorScheme) private var colorScheme
     @State private var dragStartSidebarWidth: CGFloat?
     @State private var isHoveringResizeDivider = false
     @State private var isShowingTrash = false
     @State private var selectedTrashedTabID: UUID?
+
+    private var theme: NotchTheme {
+        NotchTheme(colorScheme: colorScheme)
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -120,7 +125,7 @@ struct NotebookView: View {
                     && !workspaceState.isDraggingShelfItem
             }
         }
-        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(settingsStore.appearanceMode.preferredColorScheme)
         .environment(\.locale, settingsStore.language.locale)
     }
 
@@ -131,9 +136,9 @@ struct NotebookView: View {
                 .opacity(expandedContentOpacity)
         }
         .frame(width: layout.expandedSize.width, height: layout.expandedSize.height, alignment: .top)
-        .background(Color(red: 0.02, green: 0.02, blue: 0.025).opacity(0.98))
+        .background(theme.drawerBackground)
         .mask(revealShape)
-        .overlay { revealShape.stroke(.white.opacity(0.09), lineWidth: 1) }
+        .overlay { revealShape.stroke(theme.drawerBorder, lineWidth: 1) }
         .contentShape(Rectangle())
         .allowsHitTesting(drawerState.isExpanded)
     }
@@ -177,11 +182,11 @@ struct NotebookView: View {
                             }
                         }
                         .frame(width: sidebarSize.width, height: sidebarSize.height)
-                        .background(Color(red: 0.045, green: 0.045, blue: 0.055))
+                        .background(theme.sidebarBackground)
                         .transition(.move(edge: .leading).combined(with: .opacity))
 
                         Rectangle()
-                            .fill(.white.opacity(dividerLineOpacity))
+                            .fill(theme.ink(dividerLineOpacity))
                             .frame(width: sidebarDividerWidth, height: noteEditorSize.height)
                             .animation(.easeOut(duration: 0.12), value: isHoveringResizeDivider)
                             .animation(.easeOut(duration: 0.10), value: isDraggingResizeDivider)
@@ -202,7 +207,7 @@ struct NotebookView: View {
                             }
                         )
                         .frame(width: noteEditorSize.width, height: noteEditorSize.height)
-                        .background(Color(red: 0.06, green: 0.06, blue: 0.07))
+                        .background(theme.editorBackground)
                     } else {
                         MarkdownEditorPanel(
                             store: store,
@@ -220,7 +225,7 @@ struct NotebookView: View {
                             }
                         )
                         .frame(width: noteEditorSize.width, height: noteEditorSize.height)
-                        .background(Color(red: 0.06, green: 0.06, blue: 0.07))
+                        .background(theme.editorBackground)
                     }
                 }
 
@@ -266,7 +271,7 @@ struct NotebookView: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(.white.opacity(0.06), lineWidth: 1)
+                    .stroke(theme.containerBorder, lineWidth: 1)
             }
 
             if isFileShelfVisible {
@@ -363,9 +368,12 @@ struct NotebookView: View {
 
     private var dividerLineOpacity: CGFloat {
         if isDraggingResizeDivider {
-            return 0.42
+            return theme.isLight ? 0.34 : 0.42
         }
-        return isHoveringResizeDivider ? 0.24 : 0.06
+        if isHoveringResizeDivider {
+            return theme.isLight ? 0.22 : 0.24
+        }
+        return theme.isLight ? 0.09 : 0.06
     }
 
     private var sidebarToggleAnimation: Animation {
@@ -455,9 +463,14 @@ private struct SettingsMenu: View {
     @ObservedObject var settingsStore: AppSettingsStore
     @ObservedObject var workspaceState: NotebookWorkspaceState
     let currentExpandedSize: NSSize
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovering = false
     @State private var cliAlertTitle = ""
     @State private var cliAlertMessage: String?
+
+    private var theme: NotchTheme {
+        NotchTheme(colorScheme: colorScheme)
+    }
 
     private var strings: AppStrings {
         settingsStore.strings
@@ -593,6 +606,26 @@ private struct SettingsMenu: View {
             }
 
             Menu {
+                ForEach(AppAppearanceMode.allCases) { mode in
+                    Button {
+                        settingsStore.appearanceMode = mode
+                    } label: {
+                        Label(
+                            mode.title(for: language),
+                            systemImage: settingsStore.appearanceMode == mode
+                                ? "checkmark"
+                                : mode.systemImage
+                        )
+                    }
+                }
+            } label: {
+                Label(
+                    strings.appearanceHeader(settingsStore.appearanceMode.title(for: language)),
+                    systemImage: settingsStore.appearanceMode.systemImage
+                )
+            }
+
+            Menu {
                 ForEach(AppLanguage.allCases) { option in
                     Button {
                         settingsStore.language = option
@@ -644,16 +677,16 @@ private struct SettingsMenu: View {
         } label: {
             Image(systemName: "gearshape")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(isHovering ? 0.88 : 0.76))
+                .foregroundStyle(theme.ink(isHovering ? 0.88 : 0.76))
                 .frame(width: 28, height: 28)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(.white.opacity(isHovering ? 0.085 : 0.055))
+                        .fill(theme.ink(isHovering ? 0.085 : 0.055))
                 )
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .tint(.white.opacity(0.76))
+        .tint(theme.ink(0.76))
         .onHover { isHovering = $0 }
         .pointingHandCursor()
         .help(strings.settings)
@@ -842,14 +875,16 @@ private struct CoffeeSteamTrail: View {
     let drift: CGFloat
     let height: CGFloat
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var progress: CGFloat = 0
     @State private var trailOpacity = 0.0
 
     var body: some View {
+        let theme = NotchTheme(colorScheme: colorScheme)
         CoffeeSteamCurve(bend: bend)
             .trim(from: max(0, progress - 0.52), to: progress)
             .stroke(
-                .white.opacity(0.94),
+                theme.ink(0.94),
                 style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round)
             )
             .frame(width: 4.5, height: height)
@@ -912,8 +947,14 @@ struct MarkdownEditorPanel: View {
     let drawerSize: NSSize
     var onShowSidebar: (() -> Void)? = nil
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private let toolbarHeight: CGFloat = NotebookContentLayoutMetrics.markdownToolbarHeight
     private let separatorHeight: CGFloat = NotebookContentLayoutMetrics.markdownSeparatorHeight
+
+    private var theme: NotchTheme {
+        NotchTheme(colorScheme: colorScheme)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -928,7 +969,7 @@ struct MarkdownEditorPanel: View {
             .frame(width: size.width, height: editorHeight)
 
             Rectangle()
-                .fill(.white.opacity(0.045))
+                .fill(theme.separatorColor)
                 .frame(width: size.width, height: separatorHeight)
 
             MarkdownShortcutToolbar(
@@ -940,7 +981,7 @@ struct MarkdownEditorPanel: View {
                 onShowSidebar: onShowSidebar
             )
                 .frame(width: size.width, height: toolbarHeight)
-                .background(Color(red: 0.055, green: 0.055, blue: 0.065))
+                .background(theme.toolbarBackground)
         }
     }
 
@@ -960,7 +1001,10 @@ struct MarkdownShortcutToolbar: View {
     let drawerSize: NSSize
     var onShowSidebar: (() -> Void)? = nil
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        let theme = NotchTheme(colorScheme: colorScheme)
         HStack(alignment: .center, spacing: 3) {
             if settingsStore.isSidebarHidden, let onShowSidebar {
                 Button(action: onShowSidebar) {
@@ -973,7 +1017,7 @@ struct MarkdownShortcutToolbar: View {
                 .accessibilityLabel(settingsStore.strings.showSidebar)
 
                 Rectangle()
-                    .fill(.white.opacity(0.08))
+                    .fill(theme.ink(0.10))
                     .frame(width: 1, height: 14)
                     .padding(.horizontal, 2)
             }
@@ -1050,9 +1094,14 @@ struct NoteSidebarView: View {
     private let rowHeight: CGFloat = 30
     private let rowSpacing: CGFloat = 3
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var draggingTabID: UUID?
     @State private var dragStartIndex: Int?
     @State private var dragTranslationY: CGFloat = 0
+
+    private var theme: NotchTheme {
+        NotchTheme(colorScheme: colorScheme)
+    }
 
     private var rowPitch: CGFloat {
         rowHeight + rowSpacing
@@ -1079,7 +1128,7 @@ struct NoteSidebarView: View {
 
                 Text(strings.noteCountSummary(store.tabs.count))
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.46))
+                    .foregroundStyle(theme.ink(0.50))
                     .lineLimit(1)
 
                 Spacer(minLength: 4)
@@ -1103,7 +1152,7 @@ struct NoteSidebarView: View {
             .frame(width: size.width, height: headerHeight)
 
             Rectangle()
-                .fill(.white.opacity(0.05))
+                .fill(theme.separatorColor)
                 .frame(width: size.width, height: 1)
 
             ScrollViewReader { proxy in
@@ -1185,18 +1234,18 @@ struct NoteSidebarView: View {
 
             if let onOpenTrash {
                 Rectangle()
-                    .fill(.white.opacity(0.05))
+                    .fill(theme.separatorColor)
                     .frame(width: size.width, height: 1)
 
                 Button(action: onOpenTrash) {
                     HStack(spacing: 6) {
                         Image(systemName: "trash")
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.56))
+                            .foregroundStyle(theme.ink(0.56))
 
                         Text(strings.trashTitle)
                             .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.66))
+                            .foregroundStyle(theme.ink(0.66))
                             .lineLimit(1)
 
                         Spacer(minLength: 4)
@@ -1204,12 +1253,12 @@ struct NoteSidebarView: View {
                         if !store.trashedTabs.isEmpty {
                             Text("\(store.trashedTabs.count)")
                                 .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.74))
+                                .foregroundStyle(theme.ink(0.74))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
                                 .background(
                                     Capsule(style: .continuous)
-                                        .fill(.white.opacity(0.11))
+                                        .fill(theme.ink(0.10))
                                 )
                         }
                     }
@@ -1310,8 +1359,13 @@ private struct NoteSidebarRowView: View {
     let onClose: () -> Void
     let onRestoreDeleted: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovering = false
     @State private var isHoveringClose = false
+
+    private var theme: NotchTheme {
+        NotchTheme(colorScheme: colorScheme)
+    }
 
     private var strings: AppStrings {
         AppStrings(language: language)
@@ -1324,13 +1378,13 @@ private struct NoteSidebarRowView: View {
     var body: some View {
         HStack(spacing: 4) {
             Capsule(style: .continuous)
-                .fill(.white.opacity(isSelected ? 0.78 : 0))
+                .fill(theme.ink(isSelected ? 0.78 : 0))
                 .frame(width: 2.5, height: 14)
                 .padding(.leading, 4)
 
             Text(title)
                 .font(.system(size: 12, weight: isSelected ? .medium : .regular))
-                .foregroundStyle(.white.opacity(titleOpacity))
+                .foregroundStyle(theme.ink(titleOpacity))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
@@ -1352,11 +1406,11 @@ private struct NoteSidebarRowView: View {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(.white.opacity(isHoveringClose ? 0.92 : (isSelected ? 0.66 : 0.50)))
+                        .foregroundStyle(theme.ink(isHoveringClose ? 0.92 : (isSelected ? 0.66 : 0.50)))
                         .frame(width: 16, height: 16)
                         .background(
                             Circle()
-                                .fill(.white.opacity(isHoveringClose ? 0.14 : 0))
+                                .fill(theme.ink(isHoveringClose ? 0.14 : 0))
                         )
                         .frame(width: 22, height: 30)
                         .contentShape(Rectangle())
@@ -1373,14 +1427,18 @@ private struct NoteSidebarRowView: View {
         .frame(height: 30)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(.white.opacity(backgroundOpacity))
+                .fill(theme.ink(backgroundOpacity))
         )
         .overlay {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(.white.opacity(borderOpacity), lineWidth: 1)
+                .stroke(theme.ink(borderOpacity), lineWidth: 1)
         }
         .scaleEffect(isDragging ? 1.02 : 1)
-        .shadow(color: .black.opacity(isDragging ? 0.36 : 0), radius: isDragging ? 6 : 0, y: isDragging ? 3 : 0)
+        .shadow(
+            color: .black.opacity(theme.dragShadowOpacity(isDragging)),
+            radius: isDragging ? 6 : 0,
+            y: isDragging ? 3 : 0
+        )
         .animation(.easeOut(duration: 0.12), value: isHovering)
         .animation(.easeOut(duration: 0.14), value: isSelected)
         .animation(.easeOut(duration: 0.14), value: isDragging)
@@ -1483,8 +1541,13 @@ struct MarkdownNoteEditor: View {
     @ObservedObject var slashSession: SlashCommandSession
     var language: AppLanguage = .english
     let editorSize: CGSize
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isWikiLinkActive = false
     @State private var pendingInlineReplacement: InlineReplacementRequest?
+
+    private var theme: NotchTheme {
+        NotchTheme(colorScheme: colorScheme)
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -1513,7 +1576,7 @@ struct MarkdownNoteEditor: View {
             if store.text.isEmpty {
                 Text(AppStrings(language: language).startTypingPlaceholder)
                     .font(.system(size: 15))
-                    .foregroundStyle(.white.opacity(0.24))
+                    .foregroundStyle(theme.ink(dark: 0.24, light: 0.32))
                     .padding(.horizontal, 13)
                     .padding(.vertical, 12)
                     .allowsHitTesting(false)
@@ -1547,19 +1610,7 @@ struct MarkdownNoteEditor: View {
     }
 
     private var configuration: MarkdownEditorConfiguration {
-        let theme = MarkdownEditorTheme(
-            bodyText: NSColor(white: 0.92, alpha: 1),
-            mutedText: NSColor(white: 0.58, alpha: 1),
-            disabledText: NSColor(white: 0.38, alpha: 1),
-            headingMarker: NSColor(white: 0.44, alpha: 1),
-            link: NSColor.systemBlue,
-            incompleteLink: NSColor.systemBlue.withAlphaComponent(0.75),
-            findMatchHighlight: NSColor.systemYellow.withAlphaComponent(0.55),
-            findCurrentMatchHighlight: NSColor.systemYellow,
-            latexLightModeText: .white,
-            latexDarkModeText: .white,
-            strikethroughColor: NSColor(white: 0.62, alpha: 1)
-        )
+        let theme = NotchTheme.dynamicMarkdownTheme
 
         let services = MarkdownEditorServices(images: imageStore)
 
@@ -1706,6 +1757,7 @@ private struct RoundedHoverButtonBody: View {
     let hoverForegroundOpacity: CGFloat
     let pressedForegroundOpacity: CGFloat
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovering = false
 
@@ -1732,16 +1784,17 @@ private struct RoundedHoverButtonBody: View {
     }
 
     var body: some View {
+        let theme = NotchTheme(colorScheme: colorScheme)
         configuration.label
             .font(font)
-            .foregroundStyle(.white.opacity(currentForegroundOpacity))
+            .foregroundStyle(theme.ink(currentForegroundOpacity))
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(.white.opacity(currentBackgroundOpacity))
+                    .fill(theme.ink(currentBackgroundOpacity))
             )
             .overlay {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(.white.opacity(strokeOpacity), lineWidth: 1)
+                    .stroke(theme.ink(strokeOpacity), lineWidth: 1)
             }
             .animation(.easeOut(duration: 0.10), value: isHovering)
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)

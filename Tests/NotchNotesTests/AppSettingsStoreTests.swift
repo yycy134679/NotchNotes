@@ -151,6 +151,29 @@ final class AppSettingsStoreTests: XCTestCase {
         XCTAssertEqual(restored.sidebarWidth, SidebarWidthBounds.maxWidth)
     }
 
+    func testAppearanceModeDefaultsToSystemAndPersists() {
+        let defaults = makeDefaults()
+        let store = AppSettingsStore(defaults: defaults, sleepDisabledState: { false })
+
+        XCTAssertEqual(store.appearanceMode, .system)
+        XCTAssertNil(store.appearanceMode.nsAppearance)
+        XCTAssertNil(store.appearanceMode.preferredColorScheme)
+
+        store.appearanceMode = .light
+        XCTAssertEqual(store.appearanceMode.nsAppearance?.name, .aqua)
+        XCTAssertEqual(store.appearanceMode.preferredColorScheme, .light)
+
+        let restoredLight = AppSettingsStore(defaults: defaults, sleepDisabledState: { false })
+        XCTAssertEqual(restoredLight.appearanceMode, .light)
+
+        restoredLight.appearanceMode = .dark
+        XCTAssertEqual(restoredLight.appearanceMode.nsAppearance?.name, .darkAqua)
+        XCTAssertEqual(restoredLight.appearanceMode.preferredColorScheme, .dark)
+
+        let restoredDark = AppSettingsStore(defaults: defaults, sleepDisabledState: { false })
+        XCTAssertEqual(restoredDark.appearanceMode, .dark)
+    }
+
     func testSleepRecoveryWaitsUntilApplicationIsVisible() async {
         let defaults = makeDefaults()
         defaults.set(true, forKey: "notchNotes.completedSleepGuardRecoveryV1")

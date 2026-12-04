@@ -547,7 +547,7 @@ final class NotchPanelController: NSObject {
     }
 
     private func configurePanel(_ panel: NotchPanel) {
-        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.appearance = settingsStore.appearanceMode.nsAppearance
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -906,6 +906,16 @@ final class NotchPanelController: NSObject {
             .dropFirst()
             .sink { [weak self] preference in
                 self?.applyDrawerSizeChange(sizePreference: preference)
+            }
+            .store(in: &settingsCancellables)
+
+        settingsStore.$appearanceMode
+            .dropFirst()
+            .sink { [weak self] mode in
+                guard let self else { return }
+                let appearance = mode.nsAppearance
+                self.drawerPanel.appearance = appearance
+                self.hotPanel.appearance = appearance
             }
             .store(in: &settingsCancellables)
     }

@@ -723,4 +723,21 @@ struct AppStrings: Sendable {
     var findPrevious: String {
         isChinese ? "查找上一个" : "Find Previous"
     }
+
+    // MARK: - Appearance
+
+    func appearanceHeader(_ modeTitle: String) -> String {
+        isChinese ? "外观：\(modeTitle)" : "Appearance: \(modeTitle)"
+    }
+
+    func appearanceModeTitle(_ mode: AppAppearanceMode) -> String {
+        switch mode {
+        case .system:
+            return isChinese ? "跟随系统" : "System"
+        case .light:
+            return isChinese ? "浅色" : "Light"
+        case .dark:
+            return isChinese ? "深色" : "Dark"
+        }
+    }
 }

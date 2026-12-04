@@ -70,7 +70,12 @@ private struct SlashCommandMenuPanel: View {
     let onHoverIndex: ((Int) -> Void)?
     let onSelect: (SlashCommandItem) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredItemID: String?
+
+    private var theme: NotchTheme {
+        NotchTheme(colorScheme: colorScheme)
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -115,15 +120,14 @@ private struct SlashCommandMenuPanel: View {
         )
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(red: 0.095, green: 0.098, blue: 0.112).opacity(0.98))
+                .fill(theme.popoverBackground)
         )
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(.white.opacity(0.10), lineWidth: 1)
+                .stroke(theme.ink(dark: 0.10, light: 0.11), lineWidth: 1)
         }
         .modifier(SlashMenuShadowModifier(isEnabled: !usesSystemWindowShadow))
-        .environment(\.colorScheme, .dark)
     }
 
     private func scrollToIndex(_ index: Int, using proxy: ScrollViewProxy, animated: Bool) {
@@ -147,7 +151,12 @@ private struct SlashCommandRowView: View {
     let onHoverChange: (Bool) -> Void
     let onSelect: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isCursorPushed = false
+
+    private var theme: NotchTheme {
+        NotchTheme(colorScheme: colorScheme)
+    }
 
     private var strings: AppStrings {
         AppStrings(language: language)
@@ -158,28 +167,28 @@ private struct SlashCommandRowView: View {
             HStack(spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(.white.opacity(iconBackgroundOpacity))
+                        .fill(theme.ink(iconBackgroundOpacity))
                         .overlay {
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .stroke(.white.opacity(iconBorderOpacity), lineWidth: 0.5)
+                                .stroke(theme.ink(iconBorderOpacity), lineWidth: 0.5)
                         }
 
                     Image(systemName: item.iconName)
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(isSelected ? 0.96 : 0.76))
+                        .foregroundStyle(theme.ink(isSelected ? 0.96 : 0.76))
                 }
                 .frame(width: 20, height: 20)
 
                 Text(strings.slashItemTitle(item))
                     .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(.white.opacity(titleOpacity))
+                    .foregroundStyle(theme.ink(titleOpacity))
                     .lineLimit(1)
 
                 Spacer(minLength: 6)
 
                 Text(item.syntaxHint)
                     .font(.system(size: 11, weight: .regular, design: .monospaced))
-                    .foregroundStyle(.white.opacity(hintOpacity))
+                    .foregroundStyle(theme.ink(hintOpacity))
                     .lineLimit(1)
             }
             .padding(.leading, 6)
@@ -187,7 +196,7 @@ private struct SlashCommandRowView: View {
             .frame(maxWidth: .infinity, minHeight: SlashCommandEngine.rowHeight, maxHeight: SlashCommandEngine.rowHeight)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(.white.opacity(rowBackgroundOpacity))
+                    .fill(theme.ink(rowBackgroundOpacity))
             )
             .contentShape(Rectangle())
         }
@@ -315,7 +324,7 @@ final class SlashCommandPopupController {
             backing: .buffered,
             defer: false
         )
-        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.appearance = settingsStore.appearanceMode.nsAppearance
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -356,6 +365,13 @@ final class SlashCommandPopupController {
             .dropFirst()
             .sink { [weak self] _ in
                 self?.scheduleSync()
+            }
+            .store(in: &cancellables)
+
+        settingsStore.$appearanceMode
+            .dropFirst()
+            .sink { [weak self] mode in
+                self?.panel.appearance = mode.nsAppearance
             }
             .store(in: &cancellables)
 
